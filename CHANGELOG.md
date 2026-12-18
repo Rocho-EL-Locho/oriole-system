@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.0 (2026-12-18)
+
+- `oriole-kernel-update` switches slots like Android's bootctrl for gs101: besides devinfo it switches the UFS boot
+  LU (`boot_lun_enabled`), otherwise the bootloader of the old boot LU kept starting the old slot; the target slot
+  loses `fastboot_ok` like on Android. If the boot LU cannot be written (kernels before linux-gs101 7.3.9-r326), it
+  changes nothing; if writing it fails, devinfo is restored.
+- It puts back missing modules of the running kernel from the kernel package's copy, with `depmod`.
+- `--status` shows the running slot, the slot for the next boot and the boot LU.
+
 ## 1.2.0 (2026-12-18)
 
 - New `oriole-kernel-update`: kernel updates through the A/B slots. It writes the installed kernel into the inactive

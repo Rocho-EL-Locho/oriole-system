@@ -38,10 +38,16 @@ class KernelUpdate(unittest.TestCase):
         open(os.path.join(t, "boot", "boot.img"), "wb").write(b"NEWBOOT" * 100)
         open(os.path.join(t, "boot", "vendor_boot.img"), "wb").write(b"NEWVENDOR" * 100)
         open(os.path.join(t, "kernel", "kernel.release"), "w").write("7.3.9-r325\n")
+        self.lun = os.path.join(t, "boot_lun_enabled")
+        open(self.lun, "w").write("0x00000002\n")
+        os.chmod(self.lun, 0o644)
+        open(os.path.join(t, "bootconfig"), "w").write('androidboot.slot_suffix = "_b"\n')
         self.m = load({"ORIOLE_DEVINFO": os.path.join(t, "devinfo"), "ORIOLE_PARTS": os.path.join(t, "parts"),
                        "ORIOLE_BOOT": os.path.join(t, "boot"), "ORIOLE_KERNEL_STATE": os.path.join(t, "state"),
                        "ORIOLE_KERNEL_RELEASE": os.path.join(t, "kernel", "kernel.release"),
-                       "ORIOLE_MODULES": os.path.join(t, "modules")})
+                       "ORIOLE_MODULES": os.path.join(t, "modules"), "ORIOLE_BOOT_LUN": self.lun,
+                       "ORIOLE_BOOTCONFIG": os.path.join(t, "bootconfig"),
+                       "ORIOLE_KEEP": os.path.join(t, "keep")})
 
     def tearDown(self):
         self.t.cleanup()
@@ -51,7 +57,7 @@ class KernelUpdate(unittest.TestCase):
 
     def test_switch_flags(self):
         d = self.m.switch(bytearray(devinfo(0x0a, 0x06)), 0)
-        self.assertEqual((d[48], d[49]), (3, 0x0c))   # a: active, fastboot_ok kept, not yet successful, 3 tries
+        self.assertEqual((d[48], d[49]), (3, 0x04))   # a: active, not successful, not fastboot_ok, 3 tries (Android)
         self.assertEqual((d[52], d[53]), (2, 0x02))   # b: inactive, stays successful (fallback)
 
     def test_two_active_slots_refused(self):
@@ -70,6 +76,19 @@ class KernelUpdate(unittest.TestCase):
         self.assertEqual(self.m.active_slot(d), 0)
         self.assertEqual(open(os.path.join(t, "state", "slot_a")).read().strip(), "7.3.9-r325")
         self.assertEqual(open(os.path.join(t, "state", "slot_b")).read().strip(), "7.3.9")
+        self.assertEqual(open(self.lun).read().strip(), "1")       # boot LU A
+
+    def test_read_only_boot_lun_changes_nothing(self):
+        self.m.os.geteuid = lambda: 0
+        self.m.os.uname = lambda: os.uname_result(("Linux", "pixel6", "7.3.9", "#1", "aarch64"))
+        os.chmod(self.lun, 0o444)
+        with self.assertRaises(SystemExit):
+            self.m.main()
+        self.assertEqual(self.m.active_slot(self.m.read_devinfo()), 1)
+        self.assertEqual(open(os.path.join(self.t.name, "parts", "boot_a"), "rb").read(), b"\0" * 4096)
+
+    def test_running_slot(self):
+        self.assertEqual(self.m.running_slot(), 1)
 
     def test_too_large_image_changes_nothing(self):
         self.m.os.geteuid = lambda: 0
