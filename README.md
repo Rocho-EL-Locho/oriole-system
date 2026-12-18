@@ -73,8 +73,7 @@ More background on the sleep work (German):
 
 `oriole-upgrade` (as root) upgrades the system the careful way: it shows the plan first, marks changes to the boot
 chain, asks before large plans, lets apk download everything before it changes anything, saves the installed versions
-and checks afterwards that the files needed to boot are still there. It never upgrades the kernel, because the kernel
-package must match the flashed kernel.
+and checks afterwards that the files needed to boot are still there. Kernel updates go into the inactive A/B slot (see below).
 
 ```sh
 oriole-upgrade --check      # only show the plan
@@ -82,12 +81,22 @@ oriole-upgrade              # upgrade, asking if needed
 oriole-upgrade --rollback   # go back to the versions before the last upgrade (from the apk cache)
 ```
 
+## Kernel updates through the A/B slots
+
+`oriole-kernel-update` (as root) writes the installed kernel (`/boot/boot.img`, `/boot/vendor_boot.img`) into the
+inactive A/B slot, checks it by reading it back and makes that slot active for the next boot with three tries, like
+Android's update engine. The running slot stays marked as successful, so if the new kernel does not come up, the
+bootloader returns to it. `oriole-mark-boot-successful` marks the new slot once it booted. `oriole-upgrade` calls it
+when an upgrade contains the kernel. `--status` shows both slots, `--prune` removes module folders no slot needs.
+Each kernel build has its own module folder; the kernel package keeps the folder of the running kernel on upgrades.
+
 ## Installed files
 
 | Source | Installed as |
 |---|---|
 | `src/oriole-suspend` | `/usr/lib/oriole-system/oriole-suspend` |
 | `src/oriole-upgrade` | `/usr/bin/oriole-upgrade` |
+| `src/oriole-kernel-update` | `/usr/bin/oriole-kernel-update` |
 | `src/wifi-sleep-mode` | `/usr/lib/oriole-system/wifi-sleep-mode` |
 | `src/oriole-wifi-recovery` | `/usr/lib/oriole-system/oriole-wifi-recovery` |
 | `src/oriole-charging-mode` | `/usr/lib/oriole-system/oriole-charging-mode` |

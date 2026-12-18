@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Kernel updates through the A/B slots of the Pixel 6, like Android's update_engine.
+
+  oriole-kernel-update            write /boot/boot.img and /boot/vendor_boot.img into the inactive slot and make it
+                                  the active one for the next boot (needs a reboot)
+  oriole-kernel-update --status   show both slots and the kernels in them
+  oriole-kernel-update --prune    remove module folders that belong to no slot and to no installed package
+
+The bootloader tries the new slot up to three times. When the new kernel comes up, oriole-mark-boot-successful marks
+the slot as successful; if it does not, the bootloader falls back to the old slot, which stays marked as successful.
+
+Each kernel build has its own module folder (/usr/lib/modules/<release>). The kernel package keeps the folder of the
+running kernel when it is upgraded, so after a fallback the old kernel still finds its modules. Which kernel release
+each slot holds is recorded in /var/lib/oriole-kernel/slot_a and slot_b.
+
+devinfo (packed): magic "DEVI" @0, version u16 major @4, minor @6, from @48 per slot 4 bytes: retry_count, flags
+(bit 0 unbootable, 1 successful, 2 active, 3 fastboot_ok) - see oriole-mark-boot-successful.
+"""
+import hashlib
+import os
+import subprocess
+import sys
+
+DEVINFO = os.environ.get("ORIOLE_DEVINFO", "/dev/disk/by-partlabel/devinfo")
+PARTS = os.environ.get("ORIOLE_PARTS", "/dev/disk/by-partlabel")
+BOOT = os.environ.get("ORIOLE_BOOT", "/boot")
+STATE = os.environ.get("ORIOLE_KERNEL_STATE", "/var/lib/oriole-kernel")
+RELEASE = os.environ.get("ORIOLE_KERNEL_RELEASE", "/usr/share/kernel/postmarketos-gs101/kernel.release")
+MODULES = os.environ.get("ORIOLE_MODULES", "/usr/lib/modules")
+RETRIES = 3
+UNBOOTABLE, SUCCESSFUL, ACTIVE, FASTBOOT_OK = 1, 2, 4, 8
+
+
+def read_devinfo():
+    with open(DEVINFO, "rb") as f:
+        d = bytearray(f.read(128))
+    if d[:4] != b"DEVI":
+        sys.exit("devinfo: wrong magic, nothing changed")
+    major, minor = d[4] | d[5] << 8, d[6] | d[7] << 8
+    if (major, minor) < (3, 3):
+        sys.exit("devinfo version %d.%d < 3.3, nothing changed" % (major, minor))
+    return d
+
+
+def slots(d):
+    """[(retry_count, flags)] for slot a and b"""
+    return [(d[48 + 4 * s], d[49 + 4 * s]) for s in (0, 1)]
+
+
+def active_slot(d):
+    act = [s for s, (_, f) in enumerate(slots(d)) if f & ACTIVE and not f & UNBOOTABLE]
+    if len(act) != 1:
+        sys.exit("%d active slots in devinfo, nothing changed" % len(act))
+    return act[0]
+
+
+def switch(d, target):
+    """target becomes active with RETRIES tries; the other slot keeps its successful flag (fallback)"""
+    other = 1 - target
+    d[48 + 4 * target] = RETRIES
+    d[49 + 4 * target] = (d[49 + 4 * target] | ACTIVE) & ~(UNBOOTABLE | SUCCESSFUL) & 0xff
+    d[49 + 4 * other] = d[49 + 4 * other] & ~ACTIVE & 0xff
+    return d
+
+
+def write_devinfo(d):
+    with open(DEVINFO, "r+b") as f:
+        f.write(bytes(d))
+        f.flush()
+        os.fsync(f.fileno())
+    if read_devinfo() != d:
+        sys.exit("devinfo verification failed - check with `fastboot getvar all` before rebooting")
+
+
+def sha(path, size=None):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        left = size
+        while left is None or left > 0:
+            b = f.read(1 << 20 if left is None else min(1 << 20, left))
+            if not b:
+                break
+            h.update(b)
+            if left is not None:
+                left -= len(b)
+    return h.hexdigest()
+
+
+def part_size(part):
+    with open(part, "rb") as f:
+        return f.seek(0, os.SEEK_END)
+
+
+def write_image(img, part):
+    size = os.path.getsize(img)
+    if size > part_size(part):
+        sys.exit("%s (%d bytes) does not fit into %s, nothing changed" % (img, size, part))
+    with open(img, "rb") as src, open(part, "r+b") as dst:
+        while True:
+            b = src.read(1 << 20)
+            if not b:
+                break
+            dst.write(b)
+        dst.flush()
+        os.fsync(dst.fileno())
+    if sha(part, size) != sha(img):
+        sys.exit("verification of %s failed - the slot was not switched" % part)
+
+
+def recorded(slot):
+    try:
+        return open(os.path.join(STATE, "slot_" + "ab"[slot])).read().strip()
+    except FileNotFoundError:
+        return None
+
+
+def record(slot, release):
+    os.makedirs(STATE, exist_ok=True)
+    with open(os.path.join(STATE, "slot_" + "ab"[slot]), "w") as f:
+        f.write(release + "\n")
+
+
+def status():
+    d = read_devinfo()
+    act = active_slot(d)
+    for s, (retry, f) in enumerate(slots(d)):
+        names = [n for b, n in ((ACTIVE, "active"), (SUCCESSFUL, "successful"), (UNBOOTABLE, "unbootable"),
+                                (FASTBOOT_OK, "fastboot-ok")) if f & b]
+        print("slot %s%s: %s, %d tries left, kernel %s" % ("ab"[s], " (running)" if s == act else "",
+                                                            ", ".join(names) or "-", retry, recorded(s) or "?"))
+    print("installed kernel package: %s" % open(RELEASE).read().strip())
+    print("running kernel: %s" % os.uname().release)
+
+
+def prune():
+    keep = {recorded(0), recorded(1), os.uname().release, open(RELEASE).read().strip()}
+    for name in sorted(os.listdir(MODULES)):
+        path = os.path.join(MODULES, name)
+        owned = subprocess.run(["apk", "info", "-W", path], capture_output=True, text=True).returncode == 0
+        if name in keep or owned:
+            continue
+        subprocess.run(["rm", "-rf", path], check=True)
+        print("removed " + path)
+
+
+def main():
+    if "--status" in sys.argv[1:]:
+        return status()
+    if os.geteuid() != 0:
+        sys.exit("run as root")
+    if "--prune" in sys.argv[1:]:
+        return prune()
+
+    d = read_devinfo()
+    cur = active_slot(d)
+    target = 1 - cur
+    running = os.uname().release
+    if recorded(cur) is None:
+        record(cur, running)
+    release = open(RELEASE).read().strip()
+    boot, vendor = os.path.join(BOOT, "boot.img"), os.path.join(BOOT, "vendor_boot.img")
+    if not os.path.isdir(os.path.join(MODULES, release)):
+        sys.exit("no modules for the installed kernel %s, nothing changed" % release)
+    if not os.path.isdir(os.path.join(MODULES, running)):
+        sys.exit("the modules of the running kernel %s are gone; after a fallback it would start without them. "
+                 "Nothing changed." % running)
+    cur_boot = os.path.join(PARTS, "boot_" + "ab"[cur])
+    if release == running and sha(cur_boot, os.path.getsize(boot)) == sha(boot):
+        print("slot %s already runs this kernel (%s), nothing to do" % ("ab"[cur], release))
+        return 0
+    for img, part in ((boot, "boot_"), (vendor, "vendor_boot_")):
+        if os.path.getsize(img) > part_size(os.path.join(PARTS, part + "ab"[target])):
+            sys.exit("%s does not fit into %s%s, nothing changed" % (img, part, "ab"[target]))
+    s = "ab"[target]
+    print("writing kernel %s into slot %s (running: slot %s, kernel %s)" % (release, s, "ab"[cur], running))
+    write_image(boot, os.path.join(PARTS, "boot_" + s))
+    write_image(vendor, os.path.join(PARTS, "vendor_boot_" + s))
+    record(target, release)
+    write_devinfo(switch(d, target))
+    print("slot %s is active for the next boot (%d tries); slot %s stays as fallback. Reboot to start the new kernel."
+          % (s, RETRIES, "ab"[cur]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

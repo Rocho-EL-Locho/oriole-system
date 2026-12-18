@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0 (2026-12-18)
+
+- New `oriole-kernel-update`: kernel updates through the A/B slots. It writes the installed kernel into the inactive
+  slot, verifies it and switches the slot for the next boot (three tries); the running slot stays as fallback.
+- `oriole-upgrade` now accepts kernel updates and hands them to `oriole-kernel-update`.
+
 ## 1.1.0 (2026-12-18)
 
 - New `oriole-upgrade`: safe system upgrades on postmarketOS edge. It plans with `apk upgrade --simulate`, lists
