@@ -1,0 +1,71 @@
+# oriole-system - system services for the Pixel 6 (google-oriole)
+PREFIX     ?= /usr
+SYSCONFDIR ?= /etc
+LIBDIR     ?= $(PREFIX)/lib
+PROGDIR     = $(LIBDIR)/oriole-system
+UNITDIR     = $(LIBDIR)/systemd/system
+
+I755 = install -Dm755
+I644 = install -Dm644
+
+.PHONY: all install check
+
+all:
+	@echo "nothing to build; use 'make install DESTDIR=...' or 'make check'"
+
+install:
+	# programs
+	$(I755) src/oriole-suspend                   $(DESTDIR)$(PROGDIR)/oriole-suspend
+	$(I755) src/wifi-sleep-mode                  $(DESTDIR)$(PROGDIR)/wifi-sleep-mode
+	$(I755) src/oriole-wifi-recovery             $(DESTDIR)$(PROGDIR)/oriole-wifi-recovery
+	$(I755) src/oriole-charging-mode             $(DESTDIR)$(PROGDIR)/oriole-charging-mode
+	$(I755) src/oriole-time                      $(DESTDIR)$(PROGDIR)/oriole-time
+	$(I755) src/oriole-test-boot                 $(DESTDIR)$(PROGDIR)/oriole-test-boot
+	$(I755) src/oriole-mark-boot-successful      $(DESTDIR)$(PROGDIR)/oriole-mark-boot-successful
+	$(I755) src/oriole-haptics-calibration       $(DESTDIR)$(PROGDIR)/oriole-haptics-calibration
+	$(I755) src/tuned-quiet                      $(DESTDIR)$(PROGDIR)/tuned-quiet
+	$(I644) config/tuned-ppd.conf                $(DESTDIR)$(PROGDIR)/tuned-ppd.conf
+	$(I755) src/oriole-sleep-hook                $(DESTDIR)$(LIBDIR)/systemd/system-sleep/oriole-sleep
+	$(I755) src/oriole-charging-mode-generator   $(DESTDIR)$(LIBDIR)/systemd/system-generators/oriole-charging-mode-generator
+	# units
+	$(I644) systemd/oriole-suspend.service              $(DESTDIR)$(UNITDIR)/oriole-suspend.service
+	$(I644) systemd/oriole-mark-boot-successful.service $(DESTDIR)$(UNITDIR)/oriole-mark-boot-successful.service
+	$(I644) systemd/oriole-wifi-recovery.service        $(DESTDIR)$(UNITDIR)/oriole-wifi-recovery.service
+	$(I644) systemd/oriole-test-boot.service            $(DESTDIR)$(UNITDIR)/oriole-test-boot.service
+	$(I644) systemd/oriole-haptics-calibration.service  $(DESTDIR)$(UNITDIR)/oriole-haptics-calibration.service
+	$(I644) systemd/oriole-charging.service             $(DESTDIR)$(UNITDIR)/oriole-charging.service
+	$(I644) systemd/oriole-charging.target              $(DESTDIR)$(UNITDIR)/oriole-charging.target
+	$(I644) systemd/oriole-time.service                 $(DESTDIR)$(UNITDIR)/oriole-time.service
+	$(I644) systemd/oriole-time.timer                   $(DESTDIR)$(UNITDIR)/oriole-time.timer
+	# configuration
+	$(I644) config/oriole-suspend.conf           $(DESTDIR)$(SYSCONFDIR)/oriole-suspend.conf
+	$(I644) config/90-google-oriole-suspend.conf $(DESTDIR)$(LIBDIR)/systemd/sleep.conf.d/90-google-oriole-suspend.conf
+	$(I644) config/90-oriole-wakeup.rules        $(DESTDIR)$(LIBDIR)/udev/rules.d/90-oriole-wakeup.rules
+	$(I644) config/71-oriole-haptics.rules       $(DESTDIR)$(LIBDIR)/udev/rules.d/71-oriole-haptics.rules
+	$(I644) config/90-oriole-wifi.conf           $(DESTDIR)$(LIBDIR)/NetworkManager/conf.d/90-oriole-wifi.conf
+	$(I644) config/90-oriole-resolved.conf       $(DESTDIR)$(LIBDIR)/systemd/resolved.conf.d/90-oriole.conf
+	$(I644) config/50-oriole-watchdog.conf       $(DESTDIR)$(LIBDIR)/systemd/system.conf.d/50-oriole-watchdog.conf
+	$(I644) config/90-oriole-panic.conf          $(DESTDIR)$(LIBDIR)/sysctl.d/90-oriole-panic.conf
+	$(I644) config/tuned-oriole.conf             $(DESTDIR)$(UNITDIR)/tuned.service.d/50-oriole.conf
+	$(I644) config/tuned-ppd-oriole.conf         $(DESTDIR)$(UNITDIR)/tuned-ppd.service.d/50-oriole.conf
+	$(I644) config/oriole-powersave.conf         $(DESTDIR)$(LIBDIR)/tuned/profiles/oriole-powersave/tuned.conf
+	# enable the services (wants symlinks)
+	mkdir -p $(DESTDIR)$(UNITDIR)/multi-user.target.wants $(DESTDIR)$(UNITDIR)/timers.target.wants
+	ln -sf ../oriole-mark-boot-successful.service $(DESTDIR)$(UNITDIR)/multi-user.target.wants/oriole-mark-boot-successful.service
+	ln -sf ../oriole-suspend.service              $(DESTDIR)$(UNITDIR)/multi-user.target.wants/oriole-suspend.service
+	ln -sf ../oriole-wifi-recovery.service        $(DESTDIR)$(UNITDIR)/multi-user.target.wants/oriole-wifi-recovery.service
+	ln -sf ../oriole-test-boot.service            $(DESTDIR)$(UNITDIR)/multi-user.target.wants/oriole-test-boot.service
+	ln -sf ../oriole-time.timer                   $(DESTDIR)$(UNITDIR)/timers.target.wants/oriole-time.timer
+	# gvfs asks for an iPhone every second otherwise
+	mkdir -p $(DESTDIR)$(SYSCONFDIR)/systemd/user
+	ln -sf /dev/null $(DESTDIR)$(SYSCONFDIR)/systemd/user/gvfs-afc-volume-monitor.service
+
+check:
+	for f in src/oriole-sleep-hook src/oriole-haptics-calibration src/oriole-charging-mode-generator \
+		src/oriole-time src/oriole-test-boot src/oriole-mark-boot-successful; do sh -n $$f || exit 1; done
+	for f in src/oriole-suspend src/wifi-sleep-mode src/oriole-wifi-recovery src/oriole-charging-mode src/tuned-quiet \
+		tests/*.py; do python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' $$f || exit 1; done
+	sh tests/test-mark-boot-successful.sh
+	sh tests/test-test-boot.sh
+	python3 tests/test_oriole_suspend.py
+	python3 tests/test_wifi_recovery.py
