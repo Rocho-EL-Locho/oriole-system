@@ -16,6 +16,7 @@ all:
 install:
 	# programs
 	$(I755) src/oriole-suspend                   $(DESTDIR)$(PROGDIR)/oriole-suspend
+	$(I755) src/oriole-upgrade                   $(DESTDIR)$(PREFIX)/bin/oriole-upgrade
 	$(I755) src/wifi-sleep-mode                  $(DESTDIR)$(PROGDIR)/wifi-sleep-mode
 	$(I755) src/oriole-wifi-recovery             $(DESTDIR)$(PROGDIR)/oriole-wifi-recovery
 	$(I755) src/oriole-charging-mode             $(DESTDIR)$(PROGDIR)/oriole-charging-mode
@@ -63,7 +64,7 @@ install:
 check:
 	for f in src/oriole-sleep-hook src/oriole-haptics-calibration src/oriole-charging-mode-generator \
 		src/oriole-time src/oriole-test-boot src/oriole-mark-boot-successful; do sh -n $$f || exit 1; done
-	for f in src/oriole-suspend src/wifi-sleep-mode src/oriole-wifi-recovery src/oriole-charging-mode src/tuned-quiet \
+	for f in src/oriole-suspend src/oriole-upgrade src/wifi-sleep-mode src/oriole-wifi-recovery src/oriole-charging-mode src/tuned-quiet \
 		tests/*.py; do python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' $$f || exit 1; done
 	sh tests/test-mark-boot-successful.sh
 	sh tests/test-test-boot.sh

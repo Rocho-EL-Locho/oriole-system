@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""Safe system upgrades for the Pixel 6 on postmarketOS edge (a rolling release).
+
+  oriole-upgrade              plan, download, ask if the plan is large or touches the boot chain, upgrade, check
+  oriole-upgrade --check      only show the plan (exit 0: nothing to do, 10: upgrades, 20: upgrades touch the boot chain)
+  oriole-upgrade --yes        do not ask (for a careful person who has read --check)
+  oriole-upgrade --rollback   reinstall the package versions from before the last upgrade (from the apk cache)
+
+Why: on edge a small `apk add` once pulled in 553 upgrades; some packages were missing on the mirror, the upgrade
+stopped halfway, udevadm was gone and the phone did not boot. So this tool
+1. plans with `apk upgrade --simulate` and stops on solver errors;
+2. lists what touches the boot chain (kernel, initramfs, systemd, udev, musl, apk, firmware, device packages);
+3. asks before large plans (more than --max packages, default 40) or boot chain changes;
+4. lets apk download every package before it changes anything (--cache-predownload), so a package missing on the
+   mirror stops the upgrade cleanly, and keeps copies of the installed packages for --rollback (--cache-packages);
+5. saves /etc/apk/world and the installed versions under /var/lib/oriole-upgrade/<time>/ for --rollback;
+6. upgrades and checks afterwards that the files the phone needs to boot are still there.
+
+The kernel package must match the flashed kernel; this tool never upgrades linux-* (it stops if the plan contains it).
+"""
+import datetime
+import glob
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+STATE = "/var/lib/oriole-upgrade"
+LOG = "/var/log/oriole-upgrade.log"
+CACHE = "/var/cache/apk"
+APK_CACHE = ["--cache-dir", CACHE, "--cache-packages", "--cache-predownload"]
+BOOT_CHAIN = re.compile(r"^(linux-.*|mkinitfs|boot-deploy|postmarketos-(base|initramfs|mkinitfs).*|device-.*|soc-.*|"
+                        r"systemd(-.*)?|udev.*|eudev.*|musl(-.*)?|apk-tools|busybox(-.*)?|kmod|util-linux.*|"
+                        r"firmware-.*|dbus(-.*)?|greetd(-.*)?)$")
+ESSENTIAL = ["/usr/bin/udevadm", "/usr/lib/systemd/systemd", "/sbin/apk", "/bin/busybox", "/usr/bin/mkinitfs"]
+LINE = re.compile(r"^\(\s*\d+/\d+\)\s+(Upgrading|Installing|Purging|Downgrading|Replacing|Re-installing)\s+"
+                  r"(\S+?)(?:@\S+)?\s+\((.*?)\)\s*$")
+
+
+def run(*cmd, check=False):
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if check and r.returncode:
+        sys.exit("%s failed:\n%s" % (" ".join(cmd), (r.stdout + r.stderr).strip()[-3000:]))
+    return r
+
+
+def log(msg):
+    print(msg)
+    with open(LOG, "a") as f:
+        f.write("%s %s\n" % (datetime.datetime.now().isoformat(timespec="seconds"), msg))
+
+
+def parse_plan(text):
+    """[(action, name, versions)] from `apk upgrade --simulate` output"""
+    plan = []
+    for line in text.splitlines():
+        m = LINE.match(line.strip())
+        if m:
+            plan.append((m.group(1), m.group(2), m.group(3)))
+    return plan
+
+
+def classify(plan):
+    boot = [p for p in plan if BOOT_CHAIN.match(p[1])]
+    removals = [p for p in plan if p[0] in ("Purging", "Downgrading")]
+    kernel = [p for p in plan if p[1].startswith("linux-")]
+    return boot, removals, kernel
+
+
+def summary(plan, boot, removals):
+    counts = {}
+    for a, _, _ in plan:
+        counts[a] = counts.get(a, 0) + 1
+    out = ["%d changes: %s" % (len(plan), ", ".join("%d %s" % (n, a.lower()) for a, n in sorted(counts.items())))]
+    if boot:
+        out.append("boot chain:")
+        out += ["  %s %s (%s)" % p for p in boot]
+    if removals:
+        out.append("removed or downgraded:")
+        out += ["  %s %s (%s)" % p for p in removals]
+    return "\n".join(out)
+
+
+def ask(question):
+    if not sys.stdin.isatty():
+        return False
+    return input(question + " [y/N] ").strip().lower() in ("y", "yes", "j", "ja")
+
+
+def save_state():
+    d = os.path.join(STATE, datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))
+    os.makedirs(d)
+    shutil.copy("/etc/apk/world", os.path.join(d, "world"))
+    with open(os.path.join(d, "installed.txt"), "w") as f:
+        f.write(run("apk", "info", "-v", check=True).stdout)
+    return d
+
+
+def check_after(start):
+    problems = [p for p in ESSENTIAL if not os.path.exists(p)]
+    fix = run("apk", "fix", "--simulate")
+    if fix.returncode or "ERROR" in fix.stdout + fix.stderr:
+        problems.append("apk fix --simulate reports problems:\n" + (fix.stdout + fix.stderr).strip()[-2000:])
+    for img in ("/boot/boot.img", "/boot/vendor_boot.img"):
+        if not os.path.exists(img):
+            problems.append("missing " + img)
+    new_initramfs = [i for i in glob.glob("/boot/initramfs*") if os.path.getmtime(i) > start]
+    return problems, new_initramfs
+
+
+def rollback():
+    states = sorted(glob.glob(os.path.join(STATE, "*")))
+    if not states:
+        sys.exit("no saved state in " + STATE)
+    d = states[-1]
+    wanted = {}
+    for line in open(os.path.join(d, "installed.txt")):
+        m = re.match(r"^(.+)-([^-]+-r\d+)$", line.strip())
+        if m:
+            wanted[m.group(1)] = m.group(2)
+    now = {}
+    for line in run("apk", "info", "-v", check=True).stdout.splitlines():
+        m = re.match(r"^(.+)-([^-]+-r\d+)$", line.strip())
+        if m:
+            now[m.group(1)] = m.group(2)
+    files, missing = [], []
+    for name, ver in wanted.items():
+        if now.get(name) != ver:
+            hit = glob.glob(os.path.join(CACHE, "%s-%s.*.apk" % (name, ver)))
+            (files.append(hit[0]) if hit else missing.append("%s-%s" % (name, ver)))
+    log("rollback to %s: %d packages from the cache, %d not in the cache" % (d, len(files), len(missing)))
+    if missing:
+        print("not in the cache (stay as they are): " + " ".join(missing[:30]))
+    if not files or not (("--yes" in sys.argv) or ask("Reinstall %d packages?" % len(files))):
+        return 1
+    shutil.copy(os.path.join(d, "world"), "/etc/apk/world")
+    r = run("apk", *APK_CACHE, "add", "--no-network", *files)
+    log((r.stdout + r.stderr).strip()[-2000:])
+    return r.returncode
+
+
+def main():
+    args = sys.argv[1:]
+    if os.geteuid() != 0:
+        sys.exit("run as root")
+    if "--rollback" in args:
+        sys.exit(rollback())
+    limit = int(args[args.index("--max") + 1]) if "--max" in args else 40
+
+    run("apk", "update", check=True)
+    sim = run("apk", "upgrade", "--simulate")
+    if sim.returncode or "ERROR" in sim.stderr:
+        sys.exit("apk cannot plan the upgrade (nothing changed):\n" + (sim.stdout + sim.stderr).strip()[-3000:])
+    plan = parse_plan(sim.stdout)
+    if not plan:
+        print("nothing to upgrade")
+        return 0
+    boot, removals, kernel = classify(plan)
+    print(summary(plan, boot, removals))
+    if "--check" in args:
+        return 20 if boot else 10
+    if kernel:
+        sys.exit("the plan contains the kernel; it must match the flashed kernel, so upgrade it on its own "
+                 "(and flash it), not with this tool")
+    risky = boot or removals or len(plan) > limit
+    if risky and "--yes" not in args and not ask("Large plan or boot chain changes. Upgrade now?"):
+        print("stopped, nothing changed")
+        return 1
+
+    d = save_state()
+    log("upgrade: %d changes, state saved in %s" % (len(plan), d))
+    start = datetime.datetime.now().timestamp()
+    # apk 3: download everything before committing anything (a package missing on the mirror stops it cleanly),
+    # and keep a copy of every installed package in the cache for --rollback
+    up = run("apk", *APK_CACHE, "upgrade")
+    with open(LOG, "a") as f:
+        f.write(up.stdout + up.stderr)
+    if up.returncode and not any(l.startswith("(") and "Upgrading" in l for l in up.stdout.splitlines()):
+        log("apk stopped before changing anything:\n" + (up.stdout + up.stderr).strip()[-3000:])
+        return 2
+    problems, initramfs = check_after(start)
+    if up.returncode:
+        problems.insert(0, "apk upgrade exit code %d" % up.returncode)
+    if problems:
+        log("PROBLEMS after the upgrade, do not reboot before they are solved "
+            "(oriole-upgrade --rollback reinstalls the old versions):\n  " + "\n  ".join(problems))
+        return 2
+    log("upgrade done, checks passed")
+    if initramfs:
+        print("The initramfs was rebuilt; the phone keeps booting the flashed one until boot/vendor_boot are flashed.")
+    if boot:
+        print("Boot chain packages changed: reboot while you can still reach the phone over USB.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

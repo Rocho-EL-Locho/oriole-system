@@ -69,11 +69,25 @@ iPhone every second).
 More background on the sleep work (German):
 [docs/suspend/2026-11-11-s2-3-naechste-schritte.md](https://github.com/Rocho-EL-Locho/pixel6-nura-postmarketos-unofficial/blob/main/docs/suspend/2026-11-11-s2-3-naechste-schritte.md).
 
+## Safe upgrades
+
+`oriole-upgrade` (as root) upgrades the system the careful way: it shows the plan first, marks changes to the boot
+chain, asks before large plans, lets apk download everything before it changes anything, saves the installed versions
+and checks afterwards that the files needed to boot are still there. It never upgrades the kernel, because the kernel
+package must match the flashed kernel.
+
+```sh
+oriole-upgrade --check      # only show the plan
+oriole-upgrade              # upgrade, asking if needed
+oriole-upgrade --rollback   # go back to the versions before the last upgrade (from the apk cache)
+```
+
 ## Installed files
 
 | Source | Installed as |
 |---|---|
 | `src/oriole-suspend` | `/usr/lib/oriole-system/oriole-suspend` |
+| `src/oriole-upgrade` | `/usr/bin/oriole-upgrade` |
 | `src/wifi-sleep-mode` | `/usr/lib/oriole-system/wifi-sleep-mode` |
 | `src/oriole-wifi-recovery` | `/usr/lib/oriole-system/oriole-wifi-recovery` |
 | `src/oriole-charging-mode` | `/usr/lib/oriole-system/oriole-charging-mode` |

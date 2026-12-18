@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0 (2026-12-18)
+
+- New `oriole-upgrade`: safe system upgrades on postmarketOS edge. It plans with `apk upgrade --simulate`, lists
+  changes to the boot chain (kernel, initramfs, systemd, udev, musl, apk, firmware, device packages), asks before
+  large plans, lets apk download everything before changing anything (a package missing on the mirror stops it
+  cleanly), saves the installed versions for `--rollback`, never upgrades the kernel (it must match the flashed one)
+  and checks afterwards that the files needed to boot are still there. `--check` only shows the plan.
+
 ## 1.0.0 (2026-12-18)
 
 First release as a separate repository. The system services moved out of the device package
