@@ -1,0 +1,41 @@
+#!/bin/sh
+# Pixel 6: self-rescue for RAM tests of new kernels. If the marker
+# /var/lib/oriole-test-boot exists at boot, it is deleted (once, no loop) and
+# for up to 150 s of boot time (sleep counts) it is checked every 2 s whether the USB gadget
+# was set up by the host. If it never was, reboot - which starts the
+# flashed kernel.
+# Set the marker (before the RAM boot): touch /var/lib/oriole-test-boot && sync
+# Check the rescue: echo probe > /var/lib/oriole-test-boot && sync && reboot
+# Marker, paths and timeout can be overridden for dry runs; defaults as on the phone.
+M=${ORIOLE_TEST_BOOT_MARKER:-/var/lib/oriole-test-boot}
+UDC=${ORIOLE_TEST_BOOT_UDC:-/sys/class/udc}
+UPTIME=${ORIOLE_TEST_BOOT_UPTIME:-/proc/uptime}
+TIMEOUT=${ORIOLE_TEST_BOOT_TIMEOUT:-150}
+[ -e "$M" ] || exit 0
+PROBE=$(cat "$M" 2>/dev/null)
+rm -f "$M"; sync
+# Immediate reboot without shutting down: on a damaged test kernel
+# "systemctl reboot" hung (2026-11-22), and the watchdog driver stops
+# the watchdog during shutdown.
+hard() { sync; echo b > /proc/sysrq-trigger; sleep 5; systemctl reboot --force --force; }
+# Marker with content "probe": test the rescue itself (reboot after 20 s)
+[ "$PROBE" = probe ] && { sleep 20; echo "oriole-test-boot: probe - rebooting" >&2; hard; }
+# Timeout by boot time (CLOCK_BOOTTIME, first field of /proc/uptime) instead of
+# "sleep 150": sleep counts CLOCK_MONOTONIC, which stands still during sleep. A test
+# that slept in deep shortly after boot and then deliberately disconnected USB
+# triggered the rescue 13 min after boot (2026-12-14). So check every 2 s:
+# once the gadget was set up, the boot succeeded - done.
+# Rescue only if "configured" was never seen up to start value + timeout.
+# Fallback: if /proc/uptime is not readable, the iterations count (N, awake time).
+boottime() { t=; { read -r t _ < "$UPTIME"; } 2>/dev/null; echo "${t%%.*}"; }
+END=$(($(boottime) + TIMEOUT)); N=0
+while :; do
+	for u in "$UDC"/*/state; do
+		[ "$(cat "$u" 2>/dev/null)" = configured ] && { echo "oriole-test-boot: USB set up"; exit 0; }
+	done
+	[ "$(boottime)" -ge "$END" ] 2>/dev/null && break
+	[ "$N" -ge "$TIMEOUT" ] && break
+	sleep 2; N=$((N + 2))
+done
+echo "oriole-test-boot: no USB gadget set up - rebooting" >&2
+hard

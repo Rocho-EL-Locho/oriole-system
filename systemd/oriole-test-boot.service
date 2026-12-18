@@ -1,0 +1,10 @@
+[Unit]
+Description=Pixel 6: self-rescue for RAM test boots (only with the marker /var/lib/oriole-test-boot)
+ConditionPathExists=/var/lib/oriole-test-boot
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/oriole-system/oriole-test-boot
+
+[Install]
+WantedBy=multi-user.target

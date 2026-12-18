@@ -1,0 +1,35 @@
+#!/bin/sh
+# Factory calibration of the vibration motor like Android's vibrator HAL (Vibrator::Vibrator): f0, ReDC and quality factor
+# into the chip, then closed-loop playback (CLAB) on. "v_long" is the voltage at full strength, Android's global
+# attenuation stays 0. The source is persist/haptics/cs40l25a.cal, copied once to /var/lib/oriole/haptics.cal -
+# persist is only read. Started by udev as soon as the motor is there (71-oriole-haptics.rules).
+set -u
+Z=/var/lib/oriole/haptics.cal
+if [ ! -s "$Z" ] && [ -e /dev/disk/by-partlabel/persist ]; then
+	M=$(mktemp -d)
+	if mount -o ro,noload /dev/disk/by-partlabel/persist "$M"; then
+		mkdir -p /var/lib/oriole
+		cp "$M"/haptics/cs40l25a.cal "$Z.new" && chmod 644 "$Z.new" && mv "$Z.new" "$Z"
+		umount "$M"
+	fi
+	rmdir "$M"
+fi
+C=/sys/class/leds/vibrator/device
+[ -e "$C/f0_stored" ] || { echo "oriole-haptics-calibration: no vibration motor" >&2; exit 1; }
+value() { sed -n "s/^$1:[[:space:]]*//p" "$Z" 2>/dev/null | head -1; }
+set_value() { case $2 in ''|*[!0-9]*) return 1;; esac
+	echo "$2" > "$C/$1" 2>/dev/null || { echo "oriole-haptics-calibration: $1 = $2 rejected" >&2; return 1; }; }
+echo 0 > "$C/dig_scale"
+if set_value f0_stored "$(value f0_measured)" && set_value redc_stored "$(value redc_measured)"; then
+	# like HwCal::getQ: measured, else from the table slot, else 15.5 (Q16)
+	q=$(value q_measured); i=$(value q_index)
+	[ -n "$q" ] || q=$((${i:-9} * 98304 + 131072))
+	set_value q_stored "$q"
+	echo 1 > "$C/clab_enable" && echo "oriole-haptics-calibration: factory calibration applied"
+else
+	echo "oriole-haptics-calibration: no valid factory calibration, defaults stay"
+fi
+v=$(value v_long); v=${v##* }
+P=/sys/module/haptics_cs40l2x/parameters/ff_staerke_max	# from kernel r316
+case $v in [1-9]|[1-9][0-9]|100) [ -e "$P" ] && echo "$v" > "$P";; esac
+exit 0

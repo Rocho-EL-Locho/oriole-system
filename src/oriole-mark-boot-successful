@@ -1,0 +1,59 @@
+#!/bin/sh
+# Marks the active A/B slot in the Pixel 6 partition devinfo as successfully
+# booted - like Android's markBootSuccessful (AOSP device/google/gs-common,
+# bootctrl/1.2/BootControl.cpp, DevInfo.h). Without this marker the
+# bootloader stays in fastboot after a few normal reboots from a freshly flashed slot
+# ("enter-reason: BL1 requested").
+#
+# devinfo_t (packed, 128 bytes): magic u32 "DEVI" @0, ver_major u16 @4,
+# ver_minor u16 @6, slots[2] of 4 bytes each from @48: retry_count, flags
+# (bit 0 unbootable, 1 successful, 2 active, 3 fastboot_ok), unused[2].
+# Optional argument: path instead of the partition (tests).
+#
+# Local to the Pixel 6, not for upstream.
+set -u
+D=${1:-/dev/disk/by-partlabel/devinfo}
+
+byte() { dd if="$D" bs=1 skip="$1" count=1 2>/dev/null | od -An -tu1 | tr -d ' \n'; }
+msg() { echo "oriole-mark-boot-successful: $*"; }
+
+[ -r "$D" ] || { msg "$D not readable - nothing changed"; exit 0; }
+magic=$(dd if="$D" bs=4 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')
+[ "$magic" = 44455649 ] || { msg "no devinfo (magic $magic) - nothing changed"; exit 0; }
+major=$(( $(byte 4) + 256 * $(byte 5) ))
+minor=$(( $(byte 6) + 256 * $(byte 7) ))
+if [ $(( major * 65536 + minor )) -lt $(( 3 * 65536 + 3 )) ]; then
+	msg "devinfo version $major.$minor < 3.3 - nothing changed"
+	exit 0
+fi
+
+active=""
+n=0
+for s in 0 1; do
+	f=$(byte $((49 + 4 * s)))
+	f=${f:-0}
+	if [ $((f & 4)) -ne 0 ] && [ $((f & 1)) -eq 0 ]; then
+		active=$s
+		n=$((n + 1))
+	fi
+done
+[ "$n" -eq 1 ] || { msg "$n active slots - nothing changed"; exit 0; }
+
+off=$((49 + 4 * active))
+f=$(byte $off)
+name=$(printf "\\$(printf %03o $((97 + active)))")
+if [ $((f & 2)) -ne 0 ]; then
+	msg "slot $name already successful (flags $f)"
+	exit 0
+fi
+new=$((f | 2))
+if ! printf "\\$(printf %03o $new)" | dd of="$D" bs=1 seek=$off count=1 conv=notrunc,fsync 2>/dev/null; then
+	msg "write failed (slot $name)"
+	exit 1
+fi
+sync
+if [ "$(byte $off)" != "$new" ]; then
+	msg "verification failed (slot $name, flags $(byte $off))"
+	exit 1
+fi
+msg "slot $name marked as successful (flags $f → $new)"

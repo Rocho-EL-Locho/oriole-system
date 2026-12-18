@@ -1,0 +1,14 @@
+# Pixel 6: mark the active A/B slot as successful after a complete start
+# (like Android's markBootSuccessful). Emergency switch: systemctl mask <this unit>.
+# Local to the Pixel 6, not for upstream.
+[Unit]
+Description=Pixel 6: mark the A/B slot as successfully booted (devinfo)
+After=multi-user.target
+ConditionPathExists=/dev/disk/by-partlabel/devinfo
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/oriole-system/oriole-mark-boot-successful
+
+[Install]
+WantedBy=multi-user.target
