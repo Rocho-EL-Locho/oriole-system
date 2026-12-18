@@ -5,14 +5,21 @@
 # persist is only read. Started by udev as soon as the motor is there (71-oriole-haptics.rules).
 set -u
 Z=/var/lib/oriole/haptics.cal
+# copy kept by the device package up to r70 under its old name
+[ ! -s "$Z" ] && [ -s /var/lib/oriole/haptik.cal ] && mv /var/lib/oriole/haptik.cal "$Z"
 if [ ! -s "$Z" ] && [ -e /dev/disk/by-partlabel/persist ]; then
+	mkdir -p /var/lib/oriole
 	M=$(mktemp -d)
-	if mount -o ro,noload /dev/disk/by-partlabel/persist "$M"; then
-		mkdir -p /var/lib/oriole
+	if mount -o ro,noload /dev/disk/by-partlabel/persist "$M" 2>/dev/null; then
 		cp "$M"/haptics/cs40l25a.cal "$Z.new" && chmod 644 "$Z.new" && mv "$Z.new" "$Z"
-		umount "$M"
+		umount "$M" && rmdir "$M"
+	else
+		# persist can already be mounted read-write in another mount namespace (the fingerprint service does that);
+		# the kernel then refuses a second, read-only mount. debugfs reads the file without mounting and without writing.
+		debugfs -R "dump /haptics/cs40l25a.cal $Z.new" /dev/disk/by-partlabel/persist >/dev/null 2>&1 &&
+			[ -s "$Z.new" ] && chmod 644 "$Z.new" && mv "$Z.new" "$Z"
+		rm -rf "$M" "$Z.new"
 	fi
-	rmdir "$M"
 fi
 C=/sys/class/leds/vibrator/device
 [ -e "$C/f0_stored" ] || { echo "oriole-haptics-calibration: no vibration motor" >&2; exit 1; }

@@ -35,3 +35,5 @@ Renamed:
 Programs that lived in `/usr/lib/oriole/` and `/usr/libexec/` are all installed to `/usr/lib/oriole-system/` now.
 Log messages and configuration keys are English; `[Bilanz …]` in the "woke up" line is now `[balance …]` and the
 decimal separator of the sleep balance is a dot.
+- `oriole-haptics-calibration` takes over the existing copy `/var/lib/oriole/haptik.cal` (now `haptics.cal`) and reads
+  the factory calibration with `debugfs` when `persist` is already mounted read-write by another service.

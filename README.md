@@ -14,6 +14,7 @@ Part of the unofficial [Pixel 6 port of Nura (formerly postmarketOS)](https://gi
 
 The code assumes the kernel and device tree of the port (sysfs/debugfs paths, kernel parameters such as
 `exynos_pmu.gs101_deep`). It is of no use on other devices. The paths in the unit files assume `PREFIX=/usr`.
+`oriole-haptics-calibration` needs `debugfs` (e2fsprogs) when the `persist` partition is already mounted elsewhere.
 
 ## Components
 
