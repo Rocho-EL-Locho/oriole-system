@@ -98,6 +98,29 @@ class KernelUpdate(unittest.TestCase):
             self.m.main()
         self.assertEqual(self.m.active_slot(self.m.read_devinfo()), 1)
 
+    def _fill_running_slot_b(self, vendor):
+        t = self.t.name
+        open(os.path.join(t, "kernel", "kernel.release"), "w").write("7.3.9\n")
+        open(os.path.join(t, "parts", "boot_b"), "r+b").write(b"NEWBOOT" * 100)
+        open(os.path.join(t, "parts", "vendor_boot_b"), "r+b").write(vendor)
+        self.m.os.geteuid = lambda: 0
+        self.m.os.uname = lambda: os.uname_result(("Linux", "pixel6", "7.3.9", "#1", "aarch64"))
+
+    def test_same_kernel_and_initramfs_nothing_to_do(self):
+        self._fill_running_slot_b(b"NEWVENDOR" * 100)
+        self.assertEqual(self.m.main(), 0)
+        self.assertEqual(self.m.active_slot(self.m.read_devinfo()), 1)
+        self.assertEqual(open(os.path.join(self.t.name, "parts", "boot_a"), "rb").read(), b"\0" * 4096)
+
+    def test_only_initramfs_changed_goes_to_other_slot(self):
+        self._fill_running_slot_b(b"OLDVENDOR" * 100)
+        self.assertEqual(self.m.main(), 0)
+        t = self.t.name
+        self.assertTrue(open(os.path.join(t, "parts", "boot_a"), "rb").read().startswith(b"NEWBOOT"))
+        self.assertTrue(open(os.path.join(t, "parts", "vendor_boot_a"), "rb").read().startswith(b"NEWVENDOR"))
+        self.assertTrue(open(os.path.join(t, "parts", "vendor_boot_b"), "rb").read().startswith(b"OLDVENDOR"))
+        self.assertEqual(self.m.active_slot(self.m.read_devinfo()), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

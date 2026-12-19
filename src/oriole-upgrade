@@ -16,8 +16,9 @@ stopped halfway, udevadm was gone and the phone did not boot. So this tool
 5. saves /etc/apk/world and the installed versions under /var/lib/oriole-upgrade/<time>/ for --rollback;
 6. upgrades and checks afterwards that the files the phone needs to boot are still there.
 
-Kernel updates go through the A/B slots: if the plan contains the kernel, oriole-kernel-update writes the new kernel
-into the inactive slot afterwards and makes it active for the next boot; the running slot stays as fallback.
+Kernel updates go through the A/B slots: if the plan contains the kernel or the initramfs was rebuilt (mkinitfs hooks,
+device package), oriole-kernel-update writes the new boot images into the inactive slot afterwards and makes it active
+for the next boot; the running slot stays as fallback.
 """
 import datetime
 import glob
@@ -188,16 +189,20 @@ def main():
             "(oriole-upgrade --rollback reinstalls the old versions):\n  " + "\n  ".join(problems))
         return 2
     log("upgrade done, checks passed")
-    if kernel:
+    if kernel or initramfs:
+        if not os.access(KERNEL_UPDATE, os.X_OK):
+            log("PROBLEM: the initramfs was rebuilt, but %s is missing to put it into the other A/B slot; "
+                "the phone keeps booting the old one" % KERNEL_UPDATE)
+            return 2
         k = run(KERNEL_UPDATE)
         log((k.stdout + k.stderr).strip())
         if k.returncode:
-            log("PROBLEM: the new kernel could not be put into the other slot; the running slot stays active")
+            log("PROBLEM: the new boot images could not be put into the other slot; the running slot stays active")
             return 2
-        print("Reboot to start the new kernel; if it does not come up, the bootloader returns to the old slot.")
+        if "nothing to do" not in k.stdout:
+            print("Reboot to start the new boot images; if they do not come up, the bootloader returns to the old "
+                  "slot.")
         return 0
-    if initramfs:
-        print("The initramfs was rebuilt; the phone keeps booting the flashed one until boot/vendor_boot are flashed.")
     if boot:
         print("Boot chain packages changed: reboot while you can still reach the phone over USB.")
     return 0

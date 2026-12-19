@@ -2,7 +2,9 @@
 """Kernel updates through the A/B slots of the Pixel 6, like Android's update_engine.
 
   oriole-kernel-update            write /boot/boot.img and /boot/vendor_boot.img into the inactive slot and make it
-                                  the active one for the next boot (needs a reboot)
+                                  the active one for the next boot (needs a reboot) - for a new kernel and also when
+                                  only vendor_boot changed (initramfs, kernel command line), like Android, which always
+                                  updates the boot images through the other slot
   oriole-kernel-update --status   show both slots and the kernels in them
   oriole-kernel-update --prune    remove module folders that belong to no slot and to no installed package
 
@@ -223,8 +225,11 @@ def main():
         sys.exit("the modules of the running kernel %s are gone; after a fallback it would start without them. "
                  "Nothing changed." % running)
     cur_boot = os.path.join(PARTS, "boot_" + "ab"[cur])
-    if release == running and sha(cur_boot, os.path.getsize(boot)) == sha(boot):
-        print("slot %s already runs this kernel (%s), nothing to do" % ("ab"[cur], release))
+    cur_vendor = os.path.join(PARTS, "vendor_boot_" + "ab"[cur])
+    same_boot = sha(cur_boot, os.path.getsize(boot)) == sha(boot)
+    same_vendor = sha(cur_vendor, os.path.getsize(vendor)) == sha(vendor)
+    if release == running and same_boot and same_vendor:
+        print("slot %s already runs this kernel (%s) and initramfs, nothing to do" % ("ab"[cur], release))
         return 0
     for img, part in ((boot, "boot_"), (vendor, "vendor_boot_")):
         if os.path.getsize(img) > part_size(os.path.join(PARTS, part + "ab"[target])):
@@ -233,7 +238,11 @@ def main():
         sys.exit("this kernel cannot switch the UFS boot LU (boot_lun_enabled is read-only, needs linux-gs101 "
                  "7.3.9-r326 or later); nothing changed. Switch once with `fastboot set_active %s`." % "ab"[target])
     s = "ab"[target]
-    print("writing kernel %s into slot %s (running: slot %s, kernel %s)" % (release, s, "ab"[cur], running))
+    if release == running and same_boot:
+        print("writing the new initramfs (vendor_boot, kernel %s unchanged) into slot %s (running: slot %s)"
+              % (release, s, "ab"[cur]))
+    else:
+        print("writing kernel %s into slot %s (running: slot %s, kernel %s)" % (release, s, "ab"[cur], running))
     write_image(boot, os.path.join(PARTS, "boot_" + s))
     write_image(vendor, os.path.join(PARTS, "vendor_boot_" + s))
     record(target, release)

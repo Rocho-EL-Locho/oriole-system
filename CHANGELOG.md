@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.0 (2026-12-19)
+
+- `oriole-kernel-update` also goes through the other slot when only `vendor_boot` changed (initramfs, kernel command
+  line) and the kernel stayed the same, like Android, which always updates the boot images through the inactive slot.
+  Before, it reported "nothing to do" as long as the kernel was unchanged.
+- `oriole-upgrade` calls it after every upgrade that rebuilt the initramfs (for example a new mkinitfs hook such as
+  `oriole-fde`, or a device package with a new kernel command line). Before, such an initramfs stayed in `/boot` and the
+  phone kept booting the old one.
+
 ## 1.3.0 (2026-12-18)
 
 - `oriole-kernel-update` switches slots like Android's bootctrl for gs101: besides devinfo it switches the UFS boot
