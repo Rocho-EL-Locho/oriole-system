@@ -45,6 +45,7 @@ install:
 	$(I644) config/90-oriole-wakeup.rules        $(DESTDIR)$(LIBDIR)/udev/rules.d/90-oriole-wakeup.rules
 	$(I644) config/71-oriole-haptics.rules       $(DESTDIR)$(LIBDIR)/udev/rules.d/71-oriole-haptics.rules
 	$(I644) config/90-oriole-wifi.conf           $(DESTDIR)$(LIBDIR)/NetworkManager/conf.d/90-oriole-wifi.conf
+	$(I644) config/10-oriole-keep-names.link     $(DESTDIR)$(LIBDIR)/systemd/network/10-oriole-keep-names.link
 	$(I644) config/90-oriole-resolved.conf       $(DESTDIR)$(LIBDIR)/systemd/resolved.conf.d/90-oriole.conf
 	$(I644) config/50-oriole-watchdog.conf       $(DESTDIR)$(LIBDIR)/systemd/system.conf.d/50-oriole-watchdog.conf
 	$(I644) config/90-oriole-panic.conf          $(DESTDIR)$(LIBDIR)/sysctl.d/90-oriole-panic.conf

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.0 (2026-12-20)
+
+- `10-oriole-keep-names.link`: the Wi-Fi and modem interfaces keep their driver names (`wlan0`, `rmnet0` …). From
+  kernel r330 on, bcmdhd and cpif hang their interfaces below their device in sysfs, like mainline drivers, so that
+  user space recognises a wake-up by Wi-Fi or modem as a network wake-up (PowerDevil then keeps the display off, like
+  Android). Without the file systemd's default policy would rename `wlan0` to a path name. Install before kernel r330.
+
 ## 1.4.0 (2026-12-19)
 
 - `oriole-kernel-update` also goes through the other slot when only `vendor_boot` changed (initramfs, kernel command
