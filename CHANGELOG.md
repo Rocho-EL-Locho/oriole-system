@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.6.0 (2026-12-20)
+
+- `90-oriole-wifi.conf`: NetworkManager keeps an activated Wi-Fi connection across system sleep (`keep-on-suspend` of
+  our networkmanager fork, r100 and later), as it already did for the modem. Needs that fork.
+- `oriole-sleep`: the hook no longer switches WoWLAN off for 3 s after every wakeup. That trick kept NetworkManager from
+  taking the "Wake-on-LAN device" down after waking, but when the phone went back to sleep within those 3 s,
+  NetworkManager saw no WoWLAN and disconnected Wi-Fi (twice in ten minutes on 2026-12-20).
+
 ## 1.5.0 (2026-12-20)
 
 - `10-oriole-keep-names.link`: the Wi-Fi and modem interfaces keep their driver names (`wlan0`, `rmnet0` …). From

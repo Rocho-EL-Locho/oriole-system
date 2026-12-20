@@ -8,10 +8,9 @@
 #    off (CPD), 2 = additionally SICD (system idle clock down); only works with C2.
 # 2. WiFi (WIFI_IN_SLEEP=on, default): stays connected, the chip wakes the phone
 #    via wl_host_wake. Before sleep the bcmdhd suspend mode (packet filter: only unicast
-#    wakes; ARP offload; DTIM saving). After sleep WoWLAN briefly off, otherwise
-#    NetworkManager disconnects "Wake-on-LAN devices" after waking and reconnects; 3 s
-#    later on again (NM checks WoWLAN on the next suspend; timer accuracy
-#    100 ms, the default would be 1 min - NM then disconnected on an early re-suspend).
+#    wakes; ARP offload; DTIM saving). NetworkManager leaves the connection alone
+#    across sleep (keep-on-suspend in 90-oriole-wifi.conf); WoWLAN stays on, otherwise
+#    cfg80211 disconnects on suspend.
 #    oriole-suspend sets the suspend mode after waking, following the display
 #    (like Android: on while the display is off); only without
 #    the service does the hook switch it off again here.
@@ -91,11 +90,6 @@ post)
 		rm -f "$marker"
 		ip link set wlan0 up
 	elif [ "$WIFI_IN_SLEEP" != off ] && wifi_up; then
-		phy=$(cat /sys/class/net/wlan0/phy80211/name 2>/dev/null)
-		if [ -n "$phy" ] && iw phy "$phy" wowlan show 2>/dev/null | grep -q "is enabled"; then
-			iw phy "$phy" wowlan disable
-			systemd-run --quiet --on-active=3 --timer-property=AccuracySec=100ms iw phy "$phy" wowlan enable any
-		fi
 		systemctl is-active --quiet oriole-suspend.service ||
 			python3 "$sleepmode" 0 >/dev/null 2>&1
 	fi
