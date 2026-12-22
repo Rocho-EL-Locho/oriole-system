@@ -85,8 +85,11 @@ and checks afterwards that the files needed to boot are still there. Kernel upda
 ```sh
 oriole-upgrade --check      # only show the plan
 oriole-upgrade              # upgrade, asking if needed
-oriole-upgrade --rollback   # go back to the versions before the last upgrade (from the apk cache)
 ```
+
+**There is no working way back yet:** up to version 1.8.0 `oriole-upgrade --rollback` finds almost none of the old packages, because apk
+only keeps the new ones in its cache and the mirrors of edge delete old versions. Do not rely on it. Version 1.9.0 will fix this. The
+kernel is not affected: it goes into the other A/B slot, and the old one stays as fallback.
 
 ## Kernel updates through the A/B slots
 
