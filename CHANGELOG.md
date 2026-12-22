@@ -1,9 +1,11 @@
 # Changelog
 
-## 1.8.0 (unreleased)
+## 1.8.0 (2026-12-22)
 
 - `oriole-upgrade` rejects unknown options and has `--help`. Before, any unknown option (also `--help`) started a real
   upgrade.
+- New `oriole-boot-log`: saves the bootloader's log of each boot, with the reset and power-off reasons of the PMICs, to
+  `/var/log/oriole-boot-log` and prints the reasons to the journal. It only reads.
 
 ## 1.7.0 (2026-12-22)
 

@@ -24,6 +24,7 @@ install:
 	$(I755) src/oriole-time                      $(DESTDIR)$(PROGDIR)/oriole-time
 	$(I755) src/oriole-test-boot                 $(DESTDIR)$(PROGDIR)/oriole-test-boot
 	$(I755) src/oriole-mark-boot-successful      $(DESTDIR)$(PROGDIR)/oriole-mark-boot-successful
+	$(I755) src/oriole-boot-log                  $(DESTDIR)$(PROGDIR)/oriole-boot-log
 	$(I755) src/oriole-haptics-calibration       $(DESTDIR)$(PROGDIR)/oriole-haptics-calibration
 	$(I755) src/tuned-quiet                      $(DESTDIR)$(PROGDIR)/tuned-quiet
 	$(I644) config/tuned-ppd.conf                $(DESTDIR)$(PROGDIR)/tuned-ppd.conf
@@ -32,6 +33,7 @@ install:
 	# units
 	$(I644) systemd/oriole-suspend.service              $(DESTDIR)$(UNITDIR)/oriole-suspend.service
 	$(I644) systemd/oriole-mark-boot-successful.service $(DESTDIR)$(UNITDIR)/oriole-mark-boot-successful.service
+	$(I644) systemd/oriole-boot-log.service             $(DESTDIR)$(UNITDIR)/oriole-boot-log.service
 	$(I644) systemd/oriole-wifi-recovery.service        $(DESTDIR)$(UNITDIR)/oriole-wifi-recovery.service
 	$(I644) systemd/oriole-test-boot.service            $(DESTDIR)$(UNITDIR)/oriole-test-boot.service
 	$(I644) systemd/oriole-haptics-calibration.service  $(DESTDIR)$(UNITDIR)/oriole-haptics-calibration.service
@@ -57,6 +59,7 @@ install:
 	# enable the services (wants symlinks)
 	mkdir -p $(DESTDIR)$(UNITDIR)/multi-user.target.wants $(DESTDIR)$(UNITDIR)/timers.target.wants
 	ln -sf ../oriole-mark-boot-successful.service $(DESTDIR)$(UNITDIR)/multi-user.target.wants/oriole-mark-boot-successful.service
+	ln -sf ../oriole-boot-log.service             $(DESTDIR)$(UNITDIR)/multi-user.target.wants/oriole-boot-log.service
 	ln -sf ../oriole-suspend.service              $(DESTDIR)$(UNITDIR)/multi-user.target.wants/oriole-suspend.service
 	ln -sf ../oriole-wifi-recovery.service        $(DESTDIR)$(UNITDIR)/multi-user.target.wants/oriole-wifi-recovery.service
 	ln -sf ../oriole-test-boot.service            $(DESTDIR)$(UNITDIR)/multi-user.target.wants/oriole-test-boot.service
@@ -68,7 +71,7 @@ install:
 check:
 	for f in src/oriole-sleep-hook src/oriole-haptics-calibration src/oriole-charging-mode-generator \
 		src/oriole-time src/oriole-test-boot src/oriole-mark-boot-successful; do sh -n $$f || exit 1; done
-	for f in src/oriole-suspend src/oriole-upgrade src/oriole-kernel-update src/wifi-sleep-mode src/oriole-wifi-recovery src/oriole-charging-mode src/tuned-quiet \
+	for f in src/oriole-suspend src/oriole-upgrade src/oriole-kernel-update src/wifi-sleep-mode src/oriole-wifi-recovery src/oriole-charging-mode src/tuned-quiet src/oriole-boot-log \
 		tests/*.py; do python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' $$f || exit 1; done
 	sh tests/test-mark-boot-successful.sh
 	sh tests/test-test-boot.sh
@@ -76,3 +79,4 @@ check:
 	python3 tests/test_wifi_recovery.py
 	python3 tests/test_oriole_upgrade.py
 	python3 tests/test_kernel_update.py
+	python3 tests/test_boot_log.py

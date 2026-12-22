@@ -52,6 +52,10 @@ queries after every wake-up, which with mobile data woke the phone again every 7
 **oriole-mark-boot-successful** marks the active A/B slot as successfully booted in the `devinfo` partition,
 like Android's `markBootSuccessful`. Without it the bootloader ends up in fastboot after a few reboots.
 
+**oriole-boot-log** saves the bootloader's log of each boot to `/var/log/oriole-boot-log` (root only, the last 30) and
+prints the reset and power-off reasons to the journal (`journalctl -u oriole-boot-log`). The bootloader overwrites the log
+at every boot, so after an unexplained restart it is the only trace of the cause.
+
 **oriole-video.js** sets two Firefox defaults (ESR and release): pages that stream video are not offered AV1 and VP9, so
 they send H.264, which the video codec decodes in hardware (kernel r331 and later). See the comment in the file.
 
