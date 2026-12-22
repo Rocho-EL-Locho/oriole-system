@@ -38,6 +38,12 @@
 # next of these times; after waking NM's timer has expired, NM renews,
 # and the WiFi packets keep the phone awake for as long (activity check).
 #
+# WiFi hotspot (access point shared by NetworkManager): while it runs, the service holds a logind
+# sleep lock, which also keeps the desktop from suspending. Deliberate deviation: Android holds no
+# wakelock and lets the chip wake the phone; an access point during deep has never been tried here.
+# Like Android's SoftApManager the hotspot goes off after 10 min without a connected device
+# (config_wifiFrameworkSoftApShutDownTimeoutMilliseconds); HOTSPOT_OFF_AFTER, 0 = never.
+#
 # Also like Android's ClientModeImpl.handleScreenStateChanged:
 # the driver's WiFi suspend mode (SETSUSPENDMODE: packet filter, DTIM saving,
 # ARP offload) follows the display - on while the display is off, also between
@@ -63,6 +69,10 @@ BALANCE = '/run/oriole-sleep-balance'
 BALANCE_CURRENT_FROM = 600	# s; shorter phases only with mAh (1 mAh resolution)
 SIOCGIFADDR = 0x8915
 WOKE = '/run/oriole-woke'
+# NetworkManager's dnsmasq for a shared connection; exists exactly as long as the sharing.
+# Cheap to look for every tick, unlike "iw dev", which may wake the WiFi chip
+SHARED = '/run/nm-dnsmasq-wlan*.pid'
+HOTSPOT_CHECK = 10	# s between two counts of the connected devices
 TICK = 2
 CLOCK_BOOTTIME_ALARM = 9	# linux/time.h; timer that wakes the system from sleep
 STARTUP = 120		# s after boot: never (Phosh starts, display state unclear)
@@ -77,7 +87,7 @@ REQUEST_VALID = 30
 def settings():
 	values = {'SUSPEND_AFTER_WAKEUP': 2, 'SUSPEND_AFTER_SCREEN_OFF': 5, 'SUSPEND_LATEST_AFTER_WAKEUP': 20,
 		  'SUSPEND_LATEST_AFTER_SCREEN_OFF': 60, 'ACTIVITY_THRESHOLD': 10, 'SUSPEND_ON_CABLE': 'no',
-		  'WIFI_IN_SLEEP': 'on'}
+		  'WIFI_IN_SLEEP': 'on', 'HOTSPOT_OFF_AFTER': 600}
 	try:
 		with open(CONF) as f:
 			for line in f:
@@ -262,6 +272,78 @@ def inhibitors():
 		if mode == 'block' and 'sleep' in what.split(':')]
 
 
+def shared_wifi():
+	# interface of the running hotspot; a file left over from a crash does not count
+	for path in glob.glob(SHARED):
+		try:
+			with open(path) as f:
+				os.stat(f'/proc/{int(f.read())}')
+			return os.path.basename(path)[len('nm-dnsmasq-'):-len('.pid')]
+		except (OSError, ValueError):
+			pass
+	return None
+
+
+def hotspot_clients(iface):
+	# number of connected devices, None = unknown
+	r = subprocess.run(['iw', 'dev', iface, 'station', 'dump'], capture_output=True, text=True)
+	if r.returncode != 0:
+		return None
+	return sum(line.startswith('Station ') for line in r.stdout.splitlines())
+
+
+def hotspot_down(iface):
+	# "connection down" and not "device disconnect": that would also stop the interface from
+	# connecting to known networks again
+	r = subprocess.run(['nmcli', '-t', '-f', 'UUID,DEVICE', 'connection', 'show', '--active'],
+			   capture_output=True, text=True)
+	for line in r.stdout.splitlines():
+		uuid, _, device = line.partition(':')
+		if device == iface:
+			return subprocess.run(['nmcli', 'connection', 'down', 'uuid', uuid],
+					      capture_output=True, text=True).returncode == 0
+	return False
+
+
+class Hotspot:
+	# sleep lock while the hotspot runs, and its end after a time without devices
+	def __init__(self):
+		self.iface = self.lock = self.empty_since = None
+		self.next_check = 0
+
+	def tick(self, now, off_after):
+		iface = shared_wifi()
+		if iface != self.iface:
+			print(f'hotspot on {iface}: staying awake' if iface else 'hotspot off', flush=True)
+			self.iface, self.empty_since, self.next_check = iface, now, 0
+		if iface is None:
+			self.release()
+			return
+		# logind refuses a lock while it still finishes a sleep: then again in the next tick
+		if self.lock is None or self.lock.poll() is not None:
+			self.release()
+			self.lock = subprocess.Popen(['systemd-inhibit', '--what=sleep', '--mode=block', '--who=oriole-suspend',
+						      '--why=WiFi hotspot', 'cat'], stdin=subprocess.PIPE,
+						     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+		if now < self.next_check:
+			return
+		self.next_check = now + HOTSPOT_CHECK
+		if hotspot_clients(iface) != 0:		# unknown: better leave it on
+			self.empty_since = now
+		elif off_after > 0 and now - self.empty_since >= off_after:
+			print(f'hotspot without devices for {now - self.empty_since:.0f} s, switching it off', flush=True)
+			self.next_check = now + 60
+			if not hotspot_down(iface):
+				print('switching the hotspot off failed, retrying in 60 s', flush=True)
+
+	def release(self):
+		# "cat" ends with its input, also when this service dies
+		if self.lock is not None:
+			self.lock.stdin.close()
+			self.lock.wait()
+			self.lock = None
+
+
 def suspend_running():
 	# Decide nothing between the pre and post hook: after thawing, the
 	# service runs shortly before the post hook (and before suspend_stats is counted up).
@@ -321,6 +403,7 @@ def main():
 	reported = None
 	wifi_mode = None	# last set WiFi suspend mode (None = unknown)
 	requested = None	# monotonic time of the last accepted suspend request
+	hotspot = Hotspot()
 	while True:
 		time.sleep(TICK)
 		now = time.monotonic()
@@ -328,6 +411,7 @@ def main():
 		core, packets = activity()	# every tick: the values apply to the last tick
 		if suspend_running():
 			continue
+		hotspot.tick(now, conf['HOTSPOT_OFF_AFTER'])	# also with the display on and on the cable
 		if wake_marker() != marker:
 			marker = wake_marker()
 			new = suspend_attempts()
@@ -371,6 +455,8 @@ def main():
 				(core >= conf['ACTIVITY_THRESHOLD'] or packets > 0)):
 			continue
 		blockers = ['USB device connected'] if usb_host() else inhibitors()
+		if hotspot.iface and not blockers:	# lock not granted yet
+			blockers = ['WiFi hotspot']
 		if blockers:
 			if blockers != reported:
 				print('staying awake, blocked by: ' + ', '.join(blockers), flush=True)

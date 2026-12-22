@@ -23,7 +23,8 @@ off, like Android. gsd-power only suspends after 15 minutes of idle, so after ev
 (WiFi push, alarm) the phone would stay awake again for 15 minutes. The service waits a short delay, then
 sleeps once nothing was busy in the last 2 s tick (substitute for Android's wakelocks), unless a logind
 sleep lock is held, a USB device is connected (host role, like Android's `dwc3-otg` wakelock) or the
-phone is on the cable. It also keeps the WiFi driver's suspend mode (`SETSUSPENDMODE`: packet filter, DTIM
+phone is on the cable. While a WiFi hotspot runs it holds such a lock itself and, like Android's `SoftApManager`,
+switches the hotspot off after 10 minutes without a connected device. It also keeps the WiFi driver's suspend mode (`SETSUSPENDMODE`: packet filter, DTIM
 saving, ARP offload) in step with the display like Android's `ClientModeImpl.handleScreenStateChanged`,
 sets a `CLOCK_BOOTTIME_ALARM` timer for the DHCP lease renewal like Android's `DhcpClient`, and logs one
 line per sleep phase (duration, mAh and mean mA from the gauge's coulomb counter).
@@ -167,6 +168,7 @@ lines, comments with `#`.
 | `ACTIVITY_THRESHOLD` | `10` | after the delay, only sleep once no core ran above this percentage and no packets flowed over wlan0/rmnet* in the last tick (0 = ignore activity) |
 | `SUSPEND_LATEST_AFTER_WAKEUP` | `20` | seconds after which to sleep regardless of activity (after a wake-up) |
 | `SUSPEND_LATEST_AFTER_SCREEN_OFF` | `60` | the same after the display was switched off |
+| `HOTSPOT_OFF_AFTER` | `600` | seconds (0 = never) without a connected device after which the WiFi hotspot is switched off; the phone does not sleep while it runs |
 | `SUSPEND_ON_CABLE` | `no` | `yes`: also sleep while a cable is connected (tests only) |
 | `C2_IN_SLEEP` | `on` | CPU idle state C2 during sleep (`on`, needed for CPD/SICD) or WFI only (`off`) |
 | `DEEP_IN_SLEEP` | `2` | 0 = C2 only, 1 = plus clusters 1/2 off (CPD), 2 = plus system idle clock down (SICD) |
