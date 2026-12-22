@@ -52,6 +52,9 @@ queries after every wake-up, which with mobile data woke the phone again every 7
 **oriole-mark-boot-successful** marks the active A/B slot as successfully booted in the `devinfo` partition,
 like Android's `markBootSuccessful`. Without it the bootloader ends up in fastboot after a few reboots.
 
+**oriole-video.js** sets two Firefox defaults (ESR and release): pages that stream video are not offered AV1 and VP9, so
+they send H.264, which the video codec decodes in hardware (kernel r331 and later). See the comment in the file.
+
 **oriole-test-boot** is a self-rescue for RAM tests of new kernels: with the marker
 `/var/lib/oriole-test-boot` it reboots into the flashed kernel if the USB gadget was not set up within 150 s of
 boot time. It does nothing without the marker.
@@ -117,6 +120,7 @@ Each kernel build has its own module folder; the kernel package keeps the folder
 | `config/90-oriole-resolved.conf` | `/usr/lib/systemd/resolved.conf.d/90-oriole.conf` |
 | `config/50-oriole-watchdog.conf` | `/usr/lib/systemd/system.conf.d/50-oriole-watchdog.conf` |
 | `config/90-oriole-panic.conf` | `/usr/lib/sysctl.d/90-oriole-panic.conf` |
+| `config/oriole-video.js` | `/usr/lib/firefox-esr/defaults/pref/`, `/usr/lib/firefox/defaults/pref/` |
 | `config/tuned-oriole.conf` | `/usr/lib/systemd/system/tuned.service.d/50-oriole.conf` |
 | `config/tuned-ppd-oriole.conf` | `/usr/lib/systemd/system/tuned-ppd.service.d/50-oriole.conf` |
 | `config/oriole-powersave.conf` | `/usr/lib/tuned/profiles/oriole-powersave/tuned.conf` |
@@ -171,6 +175,7 @@ lines, comments with `#`.
 - A/B marker: `systemctl mask oriole-mark-boot-successful.service`. Self-rescue: `systemctl mask oriole-test-boot.service`.
 - tuned: drop-ins of the same name under `/etc/systemd/system/tuned.service.d/` and `tuned-ppd.service.d/`.
 - NetworkManager snippet: a file of the same name in `/etc/NetworkManager/conf.d/`.
+- Firefox video defaults: set `media.av1.enabled` and `media.mediasource.vp9.enabled` to `true` in `about:config`.
 - gvfs-afc mask: remove `/etc/systemd/user/gvfs-afc-volume-monitor.service`.
 
 ## License

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.7.0 (2026-12-22)
+
+- `oriole-video.js`: Firefox no longer offers AV1 and VP9 to pages that stream video (Media Source Extensions), so
+  they send H.264, which the video codec decodes in hardware with kernel r331 and later. YouTube otherwise sends AV1,
+  which the CPU has to decode. Playing 1080p60 H.264 in hardware takes about 740 mW (28 %) less than in software.
+  Video files that exist only in AV1 do not play any more; `media.av1.enabled` in `about:config` brings them back.
+
 ## 1.6.0 (2026-12-20)
 
 - `90-oriole-wifi.conf`: NetworkManager keeps an activated Wi-Fi connection across system sleep (`keep-on-suspend` of
