@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.9.0 (unreleased)
+## 1.9.0 (2026-12-22)
 
 - `oriole-upgrade --rollback` works. It looked for the old packages in the apk cache, but apk only keeps the new ones there
   and the mirrors of edge delete old versions: of 97 packages in a real plan one could have been put back. Now every
@@ -8,6 +8,8 @@
   start if that fails. **Upgrades made with 1.8.0 or older cannot be undone.**
 - The rollback undoes exactly the last upgrade. Before, it would also have removed what was installed since then, left the
   packages pinned in `/etc/apk/world` (they would never have been upgraded again) and not put a changed kernel into a slot.
+- Tested on a phone: an upgrade with 119 changes in 80 s, the rollback in 27 s. Afterwards all 107,546 packaged files and the
+  contents of the initramfs were the same as before the upgrade, and the phone booted from both states.
 - New `make check-container`: upgrade and rollback with the real apk in a throwaway container (docker or podman).
 
 ## 1.8.0 (2026-12-22)
