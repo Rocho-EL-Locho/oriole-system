@@ -30,13 +30,13 @@ pkg t-gone 1.0-r0; pkg t-lib 1.0-r0; pkg t-app 1.0-r0 "t-lib=1.0-r0 t-gone"; pkg
 mkdir -p /tmp/f/etc /tmp/f/usr/bin /tmp/f/usr/share/t; rm -f /tmp/f/usr/share/t/*; echo default > /tmp/f/etc/t.conf; echo x > /tmp/f/usr/bin/t-suid
 chown 0:12 /tmp/f/usr/bin/t-suid; chmod 4750 /tmp/f/usr/bin/t-suid; ln -s t-suid /tmp/f/usr/bin/t-link; mkdir /tmp/f/usr/share/t/empty; chmod 700 /tmp/f/usr/share/t/empty
 for k in post-upgrade trigger; do printf '#!/bin/sh\necho "%s $*" >> /tmp/scripts\n' $k > /tmp/$k.sh; chmod +x /tmp/$k.sh; done
-for v in 1.0-r0 2.0-r0; do [ $v = 1.0-r0 ] && o=/repo || o=/tmp; echo "$v" > /tmp/f/usr/share/t/t-full
+for v in 1.0-r0 2.0-r0; do [ $v = 1.0-r0 ] && o=/repo || o=/tmp; echo "$v" > /tmp/f/usr/share/t/t-full; echo "default $v" > /tmp/f/etc/t.conf; echo "default $v" > /tmp/f/etc/t2.conf
 	apk mkpkg --sign-key /k/t.rsa --files /tmp/f --output $o/t-full-$v.apk --info name:t-full --info version:$v --info arch:noarch --info "description:full: with a colon" \
 		--info license:MIT --info url:x --info "provides:cmd:t-full=$v" --script post-upgrade:/tmp/post-upgrade.sh --script trigger:/tmp/trigger.sh --trigger /usr/share/t >/dev/null || exit 2; done
 index; own 1.0-r0
 apk update >/dev/null; apk add -q t-app t-same linux-t t-full t-pinned=1.0-r0 t-own@oriole || exit 2
 echo changed > /etc/t.conf
-state() { stat -c "%n %a %u:%g %F" /usr/bin/t-suid /usr/bin/t-link /usr/share/t/empty; readlink /usr/bin/t-link; cat /etc/t.conf /usr/share/t/t-full; sed -n "/^P:t-full$/,/^$/p" /lib/apk/db/installed | grep -vE "^[ISZ]:"; }	# without sizes and checksums
+state() { stat -c "%n %a %u:%g %F" /usr/bin/t-suid /usr/bin/t-link /usr/share/t/empty; readlink /usr/bin/t-link; cat /etc/t.conf /usr/share/t/t-full; sed -n "/^P:t-full$/,/^$/p" /lib/apk/db/installed | grep -vE "^[CIS]:"; }	# without the checksum and sizes of the package
 state > /tmp/state1
 cp /etc/apk/world /tmp/world1; echo "before: t-app $(ver t-app), t-lib $(ver t-lib), linux-t $(ver linux-t)"
 rm /repo/*; pkg t-new 1.0-r0; pkg t-lib 2.0-r0; pkg t-app 2.0-r0 "t-lib=2.0-r0 t-new"; base; pkg linux-t 2.0-r0; mv /tmp/t-full-2.0-r0.apk /repo/; index; own 2.0-r0	# the old ones are gone
@@ -60,5 +60,7 @@ ok "world untouched, nothing pinned" 'cmp -s /tmp/world1 /etc/apk/world'
 ok "kernel back in a slot" '[ -s /tmp/slots ]'
 python3 /src/src/oriole-upgrade --yes > /tmp/up2 2>&1; echo "second upgrade rc=$?"
 ok "can be upgraded again" '[ "$(ver t-app) $(ver t-lib) $(ver t-full)" = "2.0-r0 2.0-r0 2.0-r0" ]'
+ok "changed settings survive the next upgrade, too" '[ "$(cat /etc/t.conf)" = changed ] && [ "$(cat /etc/t.conf.apk-new)" = "default 2.0-r0" ]'
+ok "unchanged settings follow the package" '[ "$(cat /etc/t2.conf)" = "default 2.0-r0" ]'
 ok "only root may enter the folder" '[ "$(stat -c %a /var/lib/oriole-upgrade)" = 700 ]'
 echo; [ $fails = 0 ] && echo "all good" || { echo "$fails failed"; diff /tmp/world1 /etc/apk/world; exit 1; }

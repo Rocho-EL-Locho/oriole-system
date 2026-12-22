@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Tests for oriole-upgrade: python3 tests/test_oriole_upgrade.py. The way back with the real apk: tests/container/rollback.sh"""
+import base64
 import contextlib
+import hashlib
 import importlib.machinery
 import importlib.util
 import io
@@ -107,8 +109,32 @@ class WayBack(unittest.TestCase):
         with unittest.mock.patch.object(ou, "DB", self.d):
             db = ou.installed()
         self.assertEqual(sorted(db), ["foo", "meta"])
-        self.assertEqual((db["foo"]["files"], db["foo"]["dirs"], db["foo"]["D"]), (["etc/foo.conf", "usr/bin/foo"], ["etc", "usr/bin"], "so:libc.so.1 bar"))
-        self.assertEqual(db["meta"]["files"], [])
+        self.assertEqual((db["foo"]["files"], db["foo"]["dirs"], db["foo"]["D"]),
+                         ({"etc/foo.conf": "Q1x=", "usr/bin/foo": "Q1y="}, ["etc", "usr/bin"], "so:libc.so.1 bar"))
+        self.assertEqual(db["meta"]["files"], {})
+
+    def test_changed_settings(self):
+        """the checksum of the package comes back, everything else in the database stays byte for byte"""
+        os.makedirs(self.d + "/etc")
+        for n in ("a", "b"):
+            with open(self.d + "/etc/" + n, "w") as f:
+                f.write("default")
+        os.symlink("a", self.d + "/etc/link")
+        z = ["Q1" + base64.b64encode(hashlib.sha1(x).digest()).decode() for x in (b"default", b"default", b"a")]
+        text = "C:Q1abc=\nP:foo\nV:1.0-r0\nF:etc\nR:a\na:0:0:600\nZ:%s\nR:b\nZ:%s\nR:link\na:0:0:777\nZ:%s\n\nC:Q1d=\nP:x\nV:2-r0\n\n" % tuple(z)
+        with open(self.d + "/installed", "w") as f:
+            f.write(text)
+        with unittest.mock.patch.object(ou, "DB", self.d):
+            self.assertEqual(ou.changed(ou.installed()["foo"], self.d), {})
+            with open(self.d + "/etc/b", "w") as f:
+                f.write("mine")
+            sums = ou.changed(ou.installed()["foo"], self.d)
+            self.assertEqual(sums, {"etc/b": z[1]})
+            with open(self.d + "/installed", "w") as f:
+                f.write(text.replace("R:b\nZ:" + z[1], "R:b\nZ:Q1mine="))
+            ou.restore_checksums({"foo-1.0-r0": sums})
+        with open(self.d + "/installed") as f:
+            self.assertEqual(f.read(), text)
 
 
 if __name__ == "__main__":
