@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Tests for the plan parsing of oriole-upgrade: python3 tests/test_oriole_upgrade.py"""
+import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import os
 import unittest
 
@@ -42,6 +44,25 @@ class Plan(unittest.TestCase):
         plan = ou.parse_plan(PLAN)
         boot, removals, _ = ou.classify(plan)
         self.assertTrue(ou.summary(plan, boot, removals).startswith("6 changes:"))
+
+
+class Arguments(unittest.TestCase):
+    def rejected(self, *args):
+        with self.assertRaises(SystemExit) as e, contextlib.redirect_stderr(io.StringIO()), \
+                contextlib.redirect_stdout(io.StringIO()):
+            ou.parse_args(list(args))
+        return e.exception.code
+
+    def test_unknown_never_upgrades(self):
+        for a in ("--hepl", "-n", "--dry-run", "--chec", "check"):
+            self.assertEqual(self.rejected(a), 2, a)
+        self.assertEqual(self.rejected("--help"), 0)
+        self.assertEqual(self.rejected("--check", "--rollback"), 2)
+
+    def test_known(self):
+        a = ou.parse_args(["--yes", "--max", "5"])
+        self.assertEqual((a.yes, a.max, a.check, a.rollback), (True, 5, False, False))
+        self.assertEqual(ou.parse_args([]).max, 40)
 
 
 if __name__ == "__main__":

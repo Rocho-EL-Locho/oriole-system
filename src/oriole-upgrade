@@ -20,6 +20,7 @@ Kernel updates go through the A/B slots: if the plan contains the kernel or the 
 device package), oriole-kernel-update writes the new boot images into the inactive slot afterwards and makes it active
 for the next boot; the running slot stays as fallback.
 """
+import argparse
 import datetime
 import glob
 import os
@@ -112,7 +113,7 @@ def check_after(start):
     return problems, new_initramfs
 
 
-def rollback():
+def rollback(yes=False):
     states = sorted(glob.glob(os.path.join(STATE, "*")))
     if not states:
         sys.exit("no saved state in " + STATE)
@@ -135,7 +136,7 @@ def rollback():
     log("rollback to %s: %d packages from the cache, %d not in the cache" % (d, len(files), len(missing)))
     if missing:
         print("not in the cache (stay as they are): " + " ".join(missing[:30]))
-    if not files or not (("--yes" in sys.argv) or ask("Reinstall %d packages?" % len(files))):
+    if not files or not (yes or ask("Reinstall %d packages?" % len(files))):
         return 1
     shutil.copy(os.path.join(d, "world"), "/etc/apk/world")
     r = run("apk", *APK_CACHE, "add", "--no-network", *files)
@@ -143,13 +144,27 @@ def rollback():
     return r.returncode
 
 
+def parse_args(args):
+    """Rejects anything unknown: `oriole-upgrade --help` must never start an upgrade."""
+    p = argparse.ArgumentParser(prog="oriole-upgrade", description=__doc__, allow_abbrev=False,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--check", action="store_true", help="only show the plan")
+    p.add_argument("--rollback", action="store_true", help="go back to the versions before the last upgrade")
+    p.add_argument("--yes", action="store_true", help="do not ask")
+    p.add_argument("--max", type=int, default=40, metavar="N", help="ask if the plan has more changes (default 40)")
+    a = p.parse_args(args)
+    if a.check and a.rollback:
+        p.error("--check and --rollback do not go together")
+    return a
+
+
 def main():
-    args = sys.argv[1:]
+    args = parse_args(sys.argv[1:])
     if os.geteuid() != 0:
         sys.exit("run as root")
-    if "--rollback" in args:
-        sys.exit(rollback())
-    limit = int(args[args.index("--max") + 1]) if "--max" in args else 40
+    if args.rollback:
+        sys.exit(rollback(args.yes))
+    limit = args.max
 
     run("apk", "update", check=True)
     sim = run("apk", "upgrade", "--simulate")
@@ -161,12 +176,12 @@ def main():
         return 0
     boot, removals, kernel = classify(plan)
     print(summary(plan, boot, removals))
-    if "--check" in args:
+    if args.check:
         return 20 if boot else 10
     if kernel and not os.access(KERNEL_UPDATE, os.X_OK):
         sys.exit("the plan contains the kernel, but %s is missing to put it into the other A/B slot" % KERNEL_UPDATE)
     risky = boot or removals or len(plan) > limit
-    if risky and "--yes" not in args and not ask("Large plan or boot chain changes. Upgrade now?"):
+    if risky and not args.yes and not ask("Large plan or boot chain changes. Upgrade now?"):
         print("stopped, nothing changed")
         return 1
 

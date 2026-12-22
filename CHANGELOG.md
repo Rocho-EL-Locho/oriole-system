@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.8.0 (unreleased)
+
+- `oriole-upgrade` rejects unknown options and has `--help`. Before, any unknown option (also `--help`) started a real
+  upgrade.
+
 ## 1.7.0 (2026-12-22)
 
 - `oriole-video.js`: Firefox no longer offers AV1 and VP9 to pages that stream video (Media Source Extensions), so
