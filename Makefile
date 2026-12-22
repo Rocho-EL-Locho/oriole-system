@@ -8,7 +8,7 @@ UNITDIR     = $(LIBDIR)/systemd/system
 I755 = install -Dm755
 I644 = install -Dm644
 
-.PHONY: all install check
+.PHONY: all install check check-container
 
 all:
 	@echo "nothing to build; use 'make install DESTDIR=...' or 'make check'"
@@ -80,3 +80,7 @@ check:
 	python3 tests/test_oriole_upgrade.py
 	python3 tests/test_kernel_update.py
 	python3 tests/test_boot_log.py
+
+# upgrade and rollback with the real apk; needs docker (or CONTAINER=podman) and network
+check-container:
+	tests/container/rollback.sh $(or $(CONTAINER),docker)

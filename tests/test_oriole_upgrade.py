@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Tests for the plan parsing of oriole-upgrade: python3 tests/test_oriole_upgrade.py"""
+"""Tests for oriole-upgrade: python3 tests/test_oriole_upgrade.py. The way back with the real apk: tests/container/rollback.sh"""
 import contextlib
 import importlib.machinery
 import importlib.util
 import io
 import os
+import subprocess
+import tempfile
 import unittest
+import unittest.mock
 
 _path = os.path.join(os.path.dirname(__file__), "..", "src", "oriole-upgrade")
 _spec = importlib.util.spec_from_loader("ou", importlib.machinery.SourceFileLoader("ou", _path))
@@ -63,6 +66,49 @@ class Arguments(unittest.TestCase):
         a = ou.parse_args(["--yes", "--max", "5"])
         self.assertEqual((a.yes, a.max, a.check, a.rollback), (True, 5, False, False))
         self.assertEqual(ou.parse_args([]).max, 40)
+
+
+
+class WayBack(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.d, self.calls = d.name, []
+        p = unittest.mock.patch.multiple(ou, STATE=d.name + "/state", LOG=d.name + "/log", run=self.run_command)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def run_command(self, *cmd, check=False):
+        self.calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, PLAN if "--simulate" in cmd else "", "")
+
+    def test_no_way_back_no_upgrade(self):
+        with unittest.mock.patch.object(ou, "save_state", lambda plan: ("x", ["systemd: broken"])), \
+                unittest.mock.patch.object(ou.sys, "argv", ["oriole-upgrade", "--yes"]), \
+                unittest.mock.patch.object(ou.os, "geteuid", lambda: 0), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(ou.main(), 2)
+        self.assertIn("nothing changed", out.getvalue())
+        self.assertEqual([c for c in self.calls if "upgrade" in c and "--simulate" not in c], [])
+
+    def test_which_upgrade_is_undone(self):
+        names = ["20261201-1", "20261202-1", "20261203-1", "20261204-1", "20261205-1.undone", "20261206-1.stopped"]
+        for n in names:
+            os.makedirs(os.path.join(ou.STATE, n, "packages"))
+        os.makedirs(os.path.join(ou.STATE, "20261207-1"))           # of version 1.8.0 and older: without packages
+        self.assertEqual(os.path.basename(ou.states()[-1]), "20261204-1")
+        ou.prune()
+        self.assertEqual([os.path.basename(d) for d in ou.states()], names[1:4])
+        self.assertTrue(os.path.isdir(os.path.join(ou.STATE, names[0])))        # the list of versions stays
+
+    def test_database(self):
+        with open(self.d + "/installed", "w") as f:
+            f.write("C:Q1abc=\nP:foo\nV:1.0-r0\nD:so:libc.so.1 bar\nF:\nF:etc\nM:0:0:755\nR:foo.conf\na:0:0:600\nZ:Q1x=\n"
+                    "F:usr/bin\nR:foo\nZ:Q1y=\n\nC:Q1def=\nP:meta\nV:2-r0\n\n")
+        with unittest.mock.patch.object(ou, "DB", self.d):
+            db = ou.installed()
+        self.assertEqual(sorted(db), ["foo", "meta"])
+        self.assertEqual((db["foo"]["files"], db["foo"]["dirs"], db["foo"]["D"]), (["etc/foo.conf", "usr/bin/foo"], ["etc", "usr/bin"], "so:libc.so.1 bar"))
+        self.assertEqual(db["meta"]["files"], [])
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@
   oriole-upgrade              plan, download, ask if the plan is large or touches the boot chain, upgrade, check
   oriole-upgrade --check      only show the plan (exit 0: nothing to do, 10: upgrades, 20: upgrades touch the boot chain)
   oriole-upgrade --yes        do not ask (for a careful person who has read --check)
-  oriole-upgrade --rollback   reinstall the package versions from before the last upgrade (from the apk cache)
+  oriole-upgrade --rollback   undo the last upgrade: put back every package it replaced or removed (once more: the one before)
 
 Why: on edge a small `apk add` once pulled in 553 upgrades; some packages were missing on the mirror, the upgrade
 stopped halfway, udevadm was gone and the phone did not boot. So this tool
@@ -12,8 +12,10 @@ stopped halfway, udevadm was gone and the phone did not boot. So this tool
 2. lists what touches the boot chain (kernel, initramfs, systemd, udev, musl, apk, firmware, device packages);
 3. asks before large plans (more than --max packages, default 40) or boot chain changes;
 4. lets apk download every package before it changes anything (--cache-predownload), so a package missing on the
-   mirror stops the upgrade cleanly, and keeps copies of the installed packages for --rollback (--cache-packages);
-5. saves /etc/apk/world and the installed versions under /var/lib/oriole-upgrade/<time>/ for --rollback;
+   mirror stops the upgrade cleanly;
+5. keeps every package it is about to replace or remove under /var/lib/oriole-upgrade/<time>/packages for --rollback: the
+   original if it is in the apk cache, otherwise packed again from the installed files (edge mirrors only hold the newest
+   version, so an old one cannot be downloaded any more). If that fails, nothing is upgraded;
 6. upgrades and checks afterwards that the files the phone needs to boot are still there.
 
 Kernel updates go through the A/B slots: if the plan contains the kernel or the initramfs was rebuilt (mkinitfs hooks,
@@ -21,6 +23,7 @@ device package), oriole-kernel-update writes the new boot images into the inacti
 for the next boot; the running slot stays as fallback.
 """
 import argparse
+import concurrent.futures
 import datetime
 import glob
 import os
@@ -28,12 +31,21 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 
 STATE = "/var/lib/oriole-upgrade"
 LOG = "/var/log/oriole-upgrade.log"
 CACHE = "/var/cache/apk"
 APK_CACHE = ["--cache-dir", CACHE, "--cache-packages", "--cache-predownload"]
 KERNEL_UPDATE = "/usr/bin/oriole-kernel-update"
+DB = next((d for d in ("/usr/lib/apk/db", "/lib/apk/db") if os.path.isdir(d)), "/lib/apk/db")
+KEEP = 3                # so many upgrades can be undone, the packages of older ones are deleted
+OLD = ("Upgrading", "Purging", "Downgrading", "Replacing")      # actions after which the installed package is gone
+# fields of apk's database -> names of apk mkpkg
+FIELDS = {"P": "name", "V": "version", "T": "description", "A": "arch", "L": "license", "o": "origin", "m": "maintainer",
+          "U": "url", "t": "build-time", "D": "depends", "p": "provides", "r": "replaces", "q": "replaces-priority",
+          "i": "install-if", "k": "provider-priority"}
 BOOT_CHAIN = re.compile(r"^(linux-.*|mkinitfs|boot-deploy|postmarketos-(base|initramfs|mkinitfs).*|device-.*|soc-.*|"
                         r"systemd(-.*)?|udev.*|eudev.*|musl(-.*)?|apk-tools|busybox(-.*)?|kmod|util-linux.*|"
                         r"firmware-.*|dbus(-.*)?|greetd(-.*)?)$")
@@ -92,13 +104,125 @@ def ask(question):
     return input(question + " [y/N] ").strip().lower() in ("y", "yes", "j", "ja")
 
 
-def save_state():
+def installed():
+    """apk's database: name -> {letter: value, "files": [path without the leading /], "dirs": [...]}"""
+    out = {}
+    with open(os.path.join(DB, "installed"), encoding="utf-8", errors="surrogateescape") as f:
+        for block in f.read().split("\n\n"):
+            p, folder = {"files": [], "dirs": []}, ""
+            for line in block.splitlines():
+                k, v = line[:1], line[2:]
+                if k == "F":
+                    folder = v
+                    if v:
+                        p["dirs"].append(v)
+                elif k == "R":
+                    p["files"].append(os.path.join(folder, v))
+                elif k not in "MaZ":
+                    p[k] = v
+            if "P" in p:
+                out[p["P"]] = p
+    return out
+
+
+def repack(p, target, root="/"):
+    """build a package from the installed files, with the scripts and triggers from apk's database"""
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(target)) as tmp:
+        tree, capabilities = os.path.join(tmp, "files"), False
+        os.mkdir(tree)
+        for d in sorted(p["dirs"]):
+            new = os.path.join(tree, d)
+            os.makedirs(new, exist_ok=True)
+            if os.path.isdir(os.path.join(root, d)):
+                st = os.stat(os.path.join(root, d))
+                os.chown(new, st.st_uid, st.st_gid)
+                os.chmod(new, st.st_mode & 0o7777)
+        for f in p["files"]:
+            old, new = os.path.join(root, f), os.path.join(tree, f)
+            if not os.path.lexists(old):
+                continue                # deleted by hand: then it stays away
+            os.makedirs(os.path.dirname(new), exist_ok=True)
+            try:
+                os.link(old, new, follow_symlinks=False)        # no copy: the files are only read
+            except OSError:
+                shutil.copy2(old, new, follow_symlinks=False)
+                st = os.lstat(old)
+                os.chown(new, st.st_uid, st.st_gid, follow_symlinks=False)
+            capabilities |= "security.capability" in os.listxattr(old, follow_symlinks=False)
+        cmd = ["apk", "mkpkg", "--files", tree, "--output", target + ".new", "--xattrs=" + ("yes" if capabilities else "no")]
+        for k, name in FIELDS.items():
+            if p.get(k):
+                cmd += ["--info", "%s:%s" % (name, p[k])]
+        start = "%s-%s." % (p["P"], p["V"])
+        archive = os.path.join(DB, "scripts.tar.gz")
+        if os.path.exists(archive):
+            with tarfile.open(archive) as t:
+                for m in t:
+                    rest = m.name[len(start):].split(".") if m.name.startswith(start) else []
+                    if len(rest) == 2:          # checksum.kind
+                        script = os.path.join(tmp, rest[1])
+                        with open(script, "wb") as f:
+                            f.write(t.extractfile(m).read())
+                        os.chmod(script, 0o755)
+                        cmd += ["--script", "%s:%s" % (rest[1], script)]
+        with open(os.path.join(DB, "triggers")) as f:
+            for line in f:
+                checksum, *paths = line.split()
+                if checksum == p.get("C"):
+                    cmd += [x for path in paths for x in ("--trigger", path)]
+        r = run(*cmd)
+        if r.returncode:
+            return (r.stdout + r.stderr).strip() or "exit code %d" % r.returncode
+        os.replace(target + ".new", target)
+        return ""
+
+
+def keep_packages(plan, folder):
+    """copies of everything the plan replaces or removes -> list of problems"""
+    os.makedirs(folder)
+    db, problems = installed(), []
+    names = [n for a, n, _ in plan if a in OLD]
+    size = sum(int(db[n].get("I", 0)) for n in names if n in db)
+    if shutil.disk_usage(folder).free < 2 * size + (200 << 20):
+        return ["not enough free space, about %d MB needed" % ((2 * size >> 20) + 200)]
+
+    def keep(n):
+        target = os.path.join(folder, "%s-%s.apk" % (n, db[n]["V"]))
+        original = glob.glob(os.path.join(CACHE, "%s-%s.????????.apk" % (glob.escape(n), db[n]["V"])))
+        if original:
+            shutil.copy2(original[0], target)
+            return ""
+        return repack(db[n], target)
+    with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+        for n, e in zip(names, pool.map(lambda n: keep(n) if n in db else "not in apk's database", names)):
+            if e:
+                problems.append("%s: %s" % (n, e[-300:]))
+    return problems
+
+
+def states():
+    return sorted(d for d in glob.glob(os.path.join(STATE, "*")) if os.path.isdir(os.path.join(d, "packages"))
+                  and not d.endswith((".undone", ".stopped")))
+
+
+def save_state(plan):
+    """-> (folder, problems)"""
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    os.chmod(STATE, 0o700)      # packages packed here carry no signature: nobody else may put one there
     d = os.path.join(STATE, datetime.datetime.now().strftime("%Y%m%d-%H%M%S"))
     os.makedirs(d)
     shutil.copy("/etc/apk/world", os.path.join(d, "world"))
     with open(os.path.join(d, "installed.txt"), "w") as f:
         f.write(run("apk", "info", "-v", check=True).stdout)
-    return d
+    problems = keep_packages(plan, os.path.join(d, "packages"))
+    if problems:
+        shutil.rmtree(d)
+    return d, problems
+
+
+def prune():
+    for d in states()[:-KEEP] + glob.glob(os.path.join(STATE, "*.undone")) + glob.glob(os.path.join(STATE, "*.stopped")):
+        shutil.rmtree(os.path.join(d, "packages"), ignore_errors=True)
 
 
 def check_after(start):
@@ -114,34 +238,66 @@ def check_after(start):
 
 
 def rollback(yes=False):
-    states = sorted(glob.glob(os.path.join(STATE, "*")))
-    if not states:
-        sys.exit("no saved state in " + STATE)
-    d = states[-1]
-    wanted = {}
-    for line in open(os.path.join(d, "installed.txt")):
-        m = re.match(r"^(.+)-([^-]+-r\d+)$", line.strip())
-        if m:
-            wanted[m.group(1)] = m.group(2)
-    now = {}
-    for line in run("apk", "info", "-v", check=True).stdout.splitlines():
-        m = re.match(r"^(.+)-([^-]+-r\d+)$", line.strip())
-        if m:
-            now[m.group(1)] = m.group(2)
-    files, missing = [], []
-    for name, ver in wanted.items():
-        if now.get(name) != ver:
-            hit = glob.glob(os.path.join(CACHE, "%s-%s.*.apk" % (name, ver)))
-            (files.append(hit[0]) if hit else missing.append("%s-%s" % (name, ver)))
-    log("rollback to %s: %d packages from the cache, %d not in the cache" % (d, len(files), len(missing)))
-    if missing:
-        print("not in the cache (stay as they are): " + " ".join(missing[:30]))
-    if not files or not (yes or ask("Reinstall %d packages?" % len(files))):
+    """undo the last upgrade. What was installed or changed since then by other means stays, and so does /etc/apk/world"""
+    if not states():
+        sys.exit("no upgrade that can be undone in " + STATE)
+    d = states()[-1]
+    files = sorted(glob.glob(os.path.join(d, "packages", "*.apk")))
+    if not files:
+        sys.exit("the upgrade in %s replaced nothing" % d)
+    # untrusted: packed from our own files; the folder belongs to root alone
+    add = ["add", "--no-network", "--allow-untrusted"]
+    sim = run("apk", *add, "--simulate", *files)
+    if sim.returncode or "ERROR" in sim.stderr:
+        sys.exit("apk cannot plan the way back (nothing changed):\n" + (sim.stdout + sim.stderr).strip()[-3000:])
+    plan = parse_plan(sim.stdout)
+    boot, removals, _ = classify(plan)
+    print("undo the upgrade of %s: %s" % (os.path.basename(d), summary(plan, boot, [p for p in removals if p[0] == "Purging"])))
+    if not yes and not ask("Put back these packages?"):
+        print("stopped, nothing changed")
         return 1
-    shutil.copy(os.path.join(d, "world"), "/etc/apk/world")
-    r = run("apk", *APK_CACHE, "add", "--no-network", *files)
-    log((r.stdout + r.stderr).strip()[-2000:])
-    return r.returncode
+    log("rollback of %s: %d packages" % (d, len(files)))
+    start = datetime.datetime.now().timestamp()
+    with open("/etc/apk/world") as f:
+        world = f.read()
+    try:
+        r = run("apk", *add, *files)
+    finally:            # apk pinned every file by its checksum there: they would never be upgraded again
+        with open("/etc/apk/world.new", "w") as f:
+            f.write(world)
+        os.replace("/etc/apk/world.new", "/etc/apk/world")
+    with open(LOG, "a") as f:
+        f.write(r.stdout + r.stderr)
+    problems, initramfs = check_after(start)
+    if r.returncode:
+        problems.insert(0, "apk add exit code %d:\n%s" % (r.returncode, (r.stdout + r.stderr).strip()[-2000:]))
+    if problems:
+        log("PROBLEMS after the rollback, do not reboot before they are solved:\n  " + "\n  ".join(problems))
+        return 2
+    os.rename(d, d + ".undone")
+    log("rollback done, checks passed")
+    return boot_images(any(p[1].startswith("linux-") for p in plan) or initramfs, boot)
+
+
+def boot_images(changed, boot):
+    """after an upgrade or a rollback: new boot images go into the other slot"""
+    if changed:
+        if not os.access(KERNEL_UPDATE, os.X_OK):
+            log("PROBLEM: the boot images changed, but %s is missing to put them into the other A/B slot; "
+                "the phone keeps booting the old ones" % KERNEL_UPDATE)
+            return 2
+        k = run(KERNEL_UPDATE)
+        log((k.stdout + k.stderr).strip())
+        if k.returncode:
+            log("PROBLEM: the new boot images could not be put into the other slot; the running slot stays active")
+            return 2
+        if "nothing to do" not in k.stdout:
+            print("Reboot to start the new boot images; if they do not come up, the bootloader returns to the old "
+                  "slot.")
+        return 0
+    if boot:
+        print("Boot chain packages changed: reboot while you can still reach the phone over USB.")
+    return 0
 
 
 def parse_args(args):
@@ -149,7 +305,7 @@ def parse_args(args):
     p = argparse.ArgumentParser(prog="oriole-upgrade", description=__doc__, allow_abbrev=False,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--check", action="store_true", help="only show the plan")
-    p.add_argument("--rollback", action="store_true", help="go back to the versions before the last upgrade")
+    p.add_argument("--rollback", action="store_true", help="undo the last upgrade")
     p.add_argument("--yes", action="store_true", help="do not ask")
     p.add_argument("--max", type=int, default=40, metavar="N", help="ask if the plan has more changes (default 40)")
     a = p.parse_args(args)
@@ -185,15 +341,20 @@ def main():
         print("stopped, nothing changed")
         return 1
 
-    d = save_state()
-    log("upgrade: %d changes, state saved in %s" % (len(plan), d))
+    print("keeping the old packages for --rollback ...", flush=True)
+    d, problems = save_state(plan)
+    if problems:
+        log("stopped, nothing changed: the old packages cannot be kept, there would be no way back:\n  " + "\n  ".join(problems))
+        return 2
+    log("upgrade: %d changes, old packages kept in %s" % (len(plan), d))
     start = datetime.datetime.now().timestamp()
     # apk 3: download everything before committing anything (a package missing on the mirror stops it cleanly),
-    # and keep a copy of every installed package in the cache for --rollback
+    # the cache also keeps the new packages, a later upgrade then need not pack them again
     up = run("apk", *APK_CACHE, "upgrade")
     with open(LOG, "a") as f:
         f.write(up.stdout + up.stderr)
     if up.returncode and not any(l.startswith("(") and "Upgrading" in l for l in up.stdout.splitlines()):
+        os.rename(d, d + ".stopped")            # nothing to undo
         log("apk stopped before changing anything:\n" + (up.stdout + up.stderr).strip()[-3000:])
         return 2
     problems, initramfs = check_after(start)
@@ -201,26 +362,11 @@ def main():
         problems.insert(0, "apk upgrade exit code %d" % up.returncode)
     if problems:
         log("PROBLEMS after the upgrade, do not reboot before they are solved "
-            "(oriole-upgrade --rollback reinstalls the old versions):\n  " + "\n  ".join(problems))
+            "(oriole-upgrade --rollback puts the old versions back):\n  " + "\n  ".join(problems))
         return 2
     log("upgrade done, checks passed")
-    if kernel or initramfs:
-        if not os.access(KERNEL_UPDATE, os.X_OK):
-            log("PROBLEM: the initramfs was rebuilt, but %s is missing to put it into the other A/B slot; "
-                "the phone keeps booting the old one" % KERNEL_UPDATE)
-            return 2
-        k = run(KERNEL_UPDATE)
-        log((k.stdout + k.stderr).strip())
-        if k.returncode:
-            log("PROBLEM: the new boot images could not be put into the other slot; the running slot stays active")
-            return 2
-        if "nothing to do" not in k.stdout:
-            print("Reboot to start the new boot images; if they do not come up, the bootloader returns to the old "
-                  "slot.")
-        return 0
-    if boot:
-        print("Boot chain packages changed: reboot while you can still reach the phone over USB.")
-    return 0
+    prune()
+    return boot_images(kernel or initramfs, boot)
 
 
 if __name__ == "__main__":

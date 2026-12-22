@@ -79,14 +79,21 @@ More background on the sleep work (German):
 ## Safe upgrades
 
 `oriole-upgrade` (as root) upgrades the system the careful way: it shows the plan first, marks changes to the boot
-chain, asks before large plans, lets apk download everything before it changes anything, saves the installed versions
-and checks afterwards that the files needed to boot are still there. Kernel updates go into the inactive A/B slot (see below).
+chain, asks before large plans, lets apk download everything before it changes anything, keeps the packages it is about to
+replace and checks afterwards that the files needed to boot are still there. Kernel updates go into the inactive A/B slot (see below).
 
 ```sh
 oriole-upgrade --check      # only show the plan
 oriole-upgrade              # upgrade, asking if needed
-oriole-upgrade --rollback   # go back to the versions before the last upgrade (from the apk cache)
+oriole-upgrade --rollback   # undo the last upgrade; once more: the one before
 ```
+
+The old packages lie in `/var/lib/oriole-upgrade/<time>/packages`, for the last three upgrades. The mirrors of edge only hold the
+newest version, so an old one cannot be downloaded any more: what is not in the apk cache is packed again from the installed
+files (about 100 packages take half a minute and 220 MB). If that fails, nothing is upgraded. The rollback puts back exactly
+what the upgrade replaced or removed. Packages you installed since then, `/etc/apk/world` and your settings
+in `/etc` stay, and a changed kernel or initramfs goes into the other slot like on an upgrade. `make check-container` tries all
+of this with the real apk in a throwaway container.
 
 ## Kernel updates through the A/B slots
 
