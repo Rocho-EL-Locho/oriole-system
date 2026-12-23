@@ -25,6 +25,7 @@ install:
 	$(I755) src/oriole-test-boot                 $(DESTDIR)$(PROGDIR)/oriole-test-boot
 	$(I755) src/oriole-mark-boot-successful      $(DESTDIR)$(PROGDIR)/oriole-mark-boot-successful
 	$(I755) src/oriole-boot-log                  $(DESTDIR)$(PROGDIR)/oriole-boot-log
+	$(I755) src/oriole-charge-limit              $(DESTDIR)$(PROGDIR)/oriole-charge-limit
 	$(I755) src/oriole-haptics-calibration       $(DESTDIR)$(PROGDIR)/oriole-haptics-calibration
 	$(I755) src/tuned-quiet                      $(DESTDIR)$(PROGDIR)/tuned-quiet
 	$(I644) config/tuned-ppd.conf                $(DESTDIR)$(PROGDIR)/tuned-ppd.conf
@@ -39,6 +40,9 @@ install:
 	$(I644) systemd/oriole-haptics-calibration.service  $(DESTDIR)$(UNITDIR)/oriole-haptics-calibration.service
 	$(I644) systemd/oriole-charging.service             $(DESTDIR)$(UNITDIR)/oriole-charging.service
 	$(I644) systemd/oriole-charging.target              $(DESTDIR)$(UNITDIR)/oriole-charging.target
+	$(I644) systemd/oriole-charge-limit.service         $(DESTDIR)$(UNITDIR)/oriole-charge-limit.service
+	$(I644) systemd/oriole-charge-limit-save.path       $(DESTDIR)$(UNITDIR)/oriole-charge-limit-save.path
+	$(I644) systemd/oriole-charge-limit-save.service    $(DESTDIR)$(UNITDIR)/oriole-charge-limit-save.service
 	$(I644) systemd/oriole-time.service                 $(DESTDIR)$(UNITDIR)/oriole-time.service
 	$(I644) systemd/oriole-time.timer                   $(DESTDIR)$(UNITDIR)/oriole-time.timer
 	# configuration
@@ -57,7 +61,10 @@ install:
 	$(I644) config/oriole-video.js               $(DESTDIR)$(LIBDIR)/firefox-esr/defaults/pref/oriole-video.js
 	$(I644) config/oriole-video.js               $(DESTDIR)$(LIBDIR)/firefox/defaults/pref/oriole-video.js
 	# enable the services (wants symlinks)
-	mkdir -p $(DESTDIR)$(UNITDIR)/multi-user.target.wants $(DESTDIR)$(UNITDIR)/timers.target.wants
+	mkdir -p $(DESTDIR)$(UNITDIR)/multi-user.target.wants $(DESTDIR)$(UNITDIR)/timers.target.wants $(DESTDIR)$(UNITDIR)/oriole-charging.target.wants
+	ln -sf ../oriole-charge-limit.service         $(DESTDIR)$(UNITDIR)/multi-user.target.wants/oriole-charge-limit.service
+	ln -sf ../oriole-charge-limit.service         $(DESTDIR)$(UNITDIR)/oriole-charging.target.wants/oriole-charge-limit.service
+	ln -sf ../oriole-charge-limit-save.path       $(DESTDIR)$(UNITDIR)/multi-user.target.wants/oriole-charge-limit-save.path
 	ln -sf ../oriole-mark-boot-successful.service $(DESTDIR)$(UNITDIR)/multi-user.target.wants/oriole-mark-boot-successful.service
 	ln -sf ../oriole-boot-log.service             $(DESTDIR)$(UNITDIR)/multi-user.target.wants/oriole-boot-log.service
 	ln -sf ../oriole-suspend.service              $(DESTDIR)$(UNITDIR)/multi-user.target.wants/oriole-suspend.service
@@ -70,11 +77,12 @@ install:
 
 check:
 	for f in src/oriole-sleep-hook src/oriole-haptics-calibration src/oriole-charging-mode-generator \
-		src/oriole-time src/oriole-test-boot src/oriole-mark-boot-successful; do sh -n $$f || exit 1; done
+		src/oriole-time src/oriole-test-boot src/oriole-mark-boot-successful src/oriole-charge-limit; do sh -n $$f || exit 1; done
 	for f in src/oriole-suspend src/oriole-upgrade src/oriole-kernel-update src/wifi-sleep-mode src/oriole-wifi-recovery src/oriole-charging-mode src/tuned-quiet src/oriole-boot-log \
 		tests/*.py; do python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' $$f || exit 1; done
 	sh tests/test-mark-boot-successful.sh
 	sh tests/test-test-boot.sh
+	sh tests/test-charge-limit.sh
 	python3 tests/test_oriole_suspend.py
 	python3 tests/test_wifi_recovery.py
 	python3 tests/test_oriole_upgrade.py

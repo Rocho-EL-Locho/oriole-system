@@ -1,0 +1,14 @@
+# Pixel 6: set the saved charge limit again at boot. Emergency switch: systemctl mask <this unit>, then restart
+# (no limit). Local to the Pixel 6, not for upstream.
+[Unit]
+Description=Pixel 6: restore the charge limit
+After=local-fs.target
+ConditionPathExists=/sys/class/power_supply/max170xx_battery/charge_control_end_threshold
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/oriole-system/oriole-charge-limit restore
+
+[Install]
+WantedBy=multi-user.target oriole-charging.target

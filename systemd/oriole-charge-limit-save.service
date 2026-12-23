@@ -1,0 +1,9 @@
+# Pixel 6: started by oriole-charge-limit-save.path
+[Unit]
+Description=Pixel 6: save the charge limit
+
+[Service]
+Type=oneshot
+# start and end are written one after the other
+ExecStartPre=/bin/sleep 1
+ExecStart=/usr/lib/oriole-system/oriole-charge-limit save

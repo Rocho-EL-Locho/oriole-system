@@ -1,0 +1,36 @@
+#!/bin/sh
+# oriole-charge-limit restore|save: keep the charge limit of the battery over a restart (Pixel 6)
+#
+# Plasma writes the limit to the battery driver (charge_control_start/end_threshold, kernel r337 and later), which starts
+# with 0/100 (no limit) after every boot. "save" runs whenever somebody writes a new limit, "restore" once at boot, also
+# in the charging mode of the powered-off phone. Without a saved limit nothing is changed.
+# The two variables are for the tests.
+B=${ORIOLE_BATTERY:-/sys/class/power_supply/max170xx_battery}
+F=${ORIOLE_CHARGE_LIMIT_FILE:-/var/lib/oriole-charge-limit}
+S=$B/charge_control_start_threshold; E=$B/charge_control_end_threshold
+
+valid() {	# start and end, whole numbers, 0 <= start <= 100, 1 <= end <= 100
+	[ $# = 2 ] || return 1
+	case $1$2 in *[!0-9]*) return 1 ;; esac
+	[ ${#1} -ge 1 ] && [ ${#1} -le 3 ] && [ ${#2} -ge 1 ] && [ ${#2} -le 3 ] && [ "$1" -le 100 ] && [ "$2" -ge 1 ] && [ "$2" -le 100 ]
+}
+
+[ -w "$E" ] && [ -w "$S" ] || { echo "no charge limit in this kernel"; exit 0; }
+case $1 in
+restore)
+	[ -e "$F" ] || exit 0
+	read -r start end < "$F"
+	# shellcheck disable=SC2086
+	valid $start $end || { echo "$F is damaged, no limit set" >&2; exit 1; }
+	echo "$end" > "$E" && echo "$start" > "$S" || exit 1
+	echo "charge limit: $start/$end %" ;;
+save)
+	start=$(cat "$S"); end=$(cat "$E")
+	valid "$start" "$end" || exit 1
+	[ "$(cat "$F" 2>/dev/null)" = "$start $end" ] && exit 0
+	# never leave half a file behind
+	echo "$start $end" > "$F.new" && sync "$F.new" && mv "$F.new" "$F" || exit 1
+	echo "saved: $start/$end %" ;;
+*)
+	sed -n "2p" "$0" | cut -c3-; exit 2 ;;
+esac

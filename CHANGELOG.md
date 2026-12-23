@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.10.0 (unreleased)
+
+- New `oriole-charge-limit`: a charge limit set in the energy settings of Plasma stays after a restart, also in the
+  charging mode of the powered-off phone. Needs kernel r337 or later; on older kernels the units do nothing.
+
 ## 1.9.0 (2026-12-22)
 
 - `oriole-upgrade --rollback` works. It looked for the old packages in the apk cache, but apk only keeps the new ones there

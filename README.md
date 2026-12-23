@@ -63,6 +63,12 @@ they send H.264, which the video codec decodes in hardware (kernel r331 and late
 `/var/lib/oriole-test-boot` it reboots into the flashed kernel if the USB gadget was not set up within 150 s of
 boot time. It does nothing without the marker.
 
+**oriole-charge-limit** keeps the charge limit of the battery ("stop charging at 80 %") over a restart. Plasma
+writes the limit to the battery driver (`charge_control_start_threshold`, `charge_control_end_threshold`, kernel
+r337 and later), which forgets it when the phone restarts. A path unit saves every new limit to
+`/var/lib/oriole-charge-limit`, and a service sets it again at boot, also in the charging mode of the powered-off
+phone.
+
 **oriole-haptics-calibration** applies the factory calibration of the vibration motor (f0, ReDC, quality
 factor, strength) like Android's vibrator HAL, started by udev when the motor appears.
 
@@ -117,12 +123,13 @@ Each kernel build has its own module folder; the kernel package keeps the folder
 | `src/oriole-time` | `/usr/lib/oriole-system/oriole-time` |
 | `src/oriole-test-boot` | `/usr/lib/oriole-system/oriole-test-boot` |
 | `src/oriole-mark-boot-successful` | `/usr/lib/oriole-system/oriole-mark-boot-successful` |
+| `src/oriole-charge-limit` | `/usr/lib/oriole-system/oriole-charge-limit` |
 | `src/oriole-haptics-calibration` | `/usr/lib/oriole-system/oriole-haptics-calibration` |
 | `src/tuned-quiet` | `/usr/lib/oriole-system/tuned-quiet` |
 | `config/tuned-ppd.conf` | `/usr/lib/oriole-system/tuned-ppd.conf` |
 | `src/oriole-sleep-hook` | `/usr/lib/systemd/system-sleep/oriole-sleep` |
 | `src/oriole-charging-mode-generator` | `/usr/lib/systemd/system-generators/oriole-charging-mode-generator` |
-| `systemd/*.service`, `*.timer`, `*.target` | `/usr/lib/systemd/system/` |
+| `systemd/*.service`, `*.timer`, `*.target`, `*.path` | `/usr/lib/systemd/system/` |
 | `config/oriole-suspend.conf` | `/etc/oriole-suspend.conf` |
 | `config/90-google-oriole-suspend.conf` | `/usr/lib/systemd/sleep.conf.d/90-google-oriole-suspend.conf` |
 | `config/90-oriole-wakeup.rules` | `/usr/lib/udev/rules.d/90-oriole-wakeup.rules` |
@@ -176,6 +183,8 @@ lines, comments with `#`.
 - WiFi recovery: `systemctl disable --now oriole-wifi-recovery`.
 - Charging display: `touch /etc/oriole-charging-mode-off` = normal start even on the cable. Probe without
   powering off: `touch /var/lib/oriole-charging-mode-probe`, reboot.
+- Charge limit: `systemctl mask oriole-charge-limit.service oriole-charge-limit-save.path`, restart = no limit after a
+  restart, as without the service.
 - Clock: `systemctl disable --now oriole-time.timer; systemctl start systemd-timesyncd` queries the time
   continuously again.
 - Hardware watchdog: put `[Manager]` `RuntimeWatchdogSec=off` into `/etc/systemd/system.conf.d/50-oriole-watchdog.conf`
