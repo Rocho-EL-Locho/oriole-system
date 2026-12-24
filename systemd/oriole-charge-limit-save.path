@@ -1,7 +1,12 @@
 # Pixel 6: notices when somebody (Plasma) writes a new charge limit. sysfs reports writes from user space to inotify.
 [Unit]
 Description=Pixel 6: watch the charge limit
-After=oriole-charge-limit.service
+# Path units are ordered before basic.target by default, but the service starts after it: a cycle, and systemd then
+# leaves out all path units of paths.target. So set only what is needed.
+DefaultDependencies=no
+After=sysinit.target oriole-charge-limit.service
+Conflicts=shutdown.target
+Before=shutdown.target
 ConditionPathExists=/sys/class/power_supply/max170xx_battery/charge_control_end_threshold
 
 [Path]

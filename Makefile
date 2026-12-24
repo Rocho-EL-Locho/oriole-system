@@ -83,6 +83,7 @@ check:
 	sh tests/test-mark-boot-successful.sh
 	sh tests/test-test-boot.sh
 	sh tests/test-charge-limit.sh
+	sh tests/test-unit-order.sh
 	python3 tests/test_oriole_suspend.py
 	python3 tests/test_wifi_recovery.py
 	python3 tests/test_oriole_upgrade.py
