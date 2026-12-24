@@ -43,6 +43,8 @@
 # wakelock and lets the chip wake the phone; an access point during deep has never been tried here.
 # Like Android's SoftApManager the hotspot goes off after 10 min without a connected device
 # (config_wifiFrameworkSoftApShutDownTimeoutMilliseconds); HOTSPOT_OFF_AFTER, 0 = never.
+# wlan1 only serves the hotspot. NetworkManager manages it from the moment the hotspot is switched on;
+# afterwards this service gives it back, or it would connect as a second client and stay open.
 #
 # Also like Android's ClientModeImpl.handleScreenStateChanged:
 # the driver's WiFi suspend mode (SETSUSPENDMODE: packet filter, DTIM saving,
@@ -73,6 +75,9 @@ WOKE = '/run/oriole-woke'
 # Cheap to look for every tick, unlike "iw dev", which may wake the WiFi chip
 SHARED = '/run/nm-dnsmasq-wlan*.pid'
 HOTSPOT_CHECK = 10	# s between two counts of the connected devices
+SPARE = 'wlan1'
+SPARE_FLAGS = '/sys/class/net/wlan1/flags'
+SPARE_UNUSED = 15	# s open without a hotspot; switching it on takes up to 5 s
 TICK = 2
 CLOCK_BOOTTIME_ALARM = 9	# linux/time.h; timer that wakes the system from sleep
 STARTUP = 120		# s after boot: never (Phosh starts, display state unclear)
@@ -305,10 +310,24 @@ def hotspot_down(iface):
 	return False
 
 
+def spare_open():
+	try:
+		with open(SPARE_FLAGS) as f:
+			return bool(int(f.read(), 16) & 1)	# IFF_UP
+	except (OSError, ValueError):
+		return False
+
+
+def spare_close():
+	# "managed no" alone leaves the interface open
+	for command in (['nmcli', 'device', 'set', SPARE, 'managed', 'no'], ['ip', 'link', 'set', SPARE, 'down']):
+		subprocess.run(command, capture_output=True)
+
+
 class Hotspot:
 	# sleep lock while the hotspot runs, and its end after a time without devices
 	def __init__(self):
-		self.iface = self.lock = self.empty_since = None
+		self.iface = self.lock = self.empty_since = self.unused_since = None
 		self.next_check = 0
 
 	def tick(self, now, off_after):
@@ -316,6 +335,9 @@ class Hotspot:
 		if iface != self.iface:
 			print(f'hotspot on {iface}: staying awake' if iface else 'hotspot off', flush=True)
 			self.iface, self.empty_since, self.next_check = iface, now, 0
+			if iface == SPARE:	# must not become a client when the hotspot ends
+				subprocess.run(['nmcli', 'device', 'set', SPARE, 'autoconnect', 'no'], capture_output=True)
+		self.tidy(now)
 		if iface is None:
 			self.release()
 			return
@@ -335,6 +357,16 @@ class Hotspot:
 			self.next_check = now + 60
 			if not hotspot_down(iface):
 				print('switching the hotspot off failed, retrying in 60 s', flush=True)
+
+	def tidy(self, now):
+		if self.iface == SPARE or not spare_open():
+			self.unused_since = None
+		elif self.unused_since is None:
+			self.unused_since = now
+		elif now - self.unused_since >= SPARE_UNUSED:
+			print(f'{SPARE} open without a hotspot, closing it', flush=True)
+			self.unused_since = None
+			spare_close()
 
 	def release(self):
 		# "cat" ends with its input, also when this service dies

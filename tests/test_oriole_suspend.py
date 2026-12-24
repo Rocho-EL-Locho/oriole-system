@@ -81,11 +81,14 @@ class Hotspot(unittest.TestCase):
 		self.folder = folder.name
 		self.addCleanup(setattr, s, 'SHARED', s.SHARED)
 		s.SHARED = self.folder + '/nm-dnsmasq-wlan*.pid'
+		self.addCleanup(setattr, s, 'SPARE_FLAGS', s.SPARE_FLAGS)
+		s.SPARE_FLAGS = self.folder + '/flags'
 		self.addCleanup(os.environ.__setitem__, 'PATH', os.environ['PATH'])
 		os.environ['PATH'] = self.folder + '/bin:' + os.environ['PATH']
 		os.mkdir(self.folder + '/bin')
 		self.program('iw', f'cat {self.folder}/stations')
 		self.program('nmcli', f'echo "$*" >> {self.folder}/nmcli.log\n[ "$2" = down ] || printf "u-0:wlan0\\nu-1:wlan1\\n"')
+		self.program('ip', f'echo "ip $*" >> {self.folder}/nmcli.log\necho 0x1002 > {self.folder}/flags')
 		self.program('systemd-inhibit', f'echo on >> {self.folder}/lock\ncat\necho off >> {self.folder}/lock')
 		self.stations(0)
 		self.h = s.Hotspot()
@@ -117,7 +120,11 @@ class Hotspot(unittest.TestCase):
 				self.h.tick(now, off_after)
 
 	def downs(self):
-		return [x for x in self.read('nmcli.log') if 'down' in x]
+		return [x for x in self.read('nmcli.log') if 'connection down' in x]
+
+	def spare(self, up):
+		with open(self.folder + '/flags', 'w') as f:
+			f.write('0x1003\n' if up else '0x1002\n')
 
 	def test_no_hotspot_no_lock(self):
 		self.run_until(0, 10)
@@ -163,6 +170,31 @@ class Hotspot(unittest.TestCase):
 		self.assertEqual(self.downs(), [])
 		self.run_until(2580, 2612)
 		self.assertEqual(len(self.downs()), 1)
+
+	def test_spare_interface_is_given_back(self):
+		self.spare(True)
+		self.share(os.getpid())
+		self.run_until(0, 100)
+		self.assertEqual(self.read('nmcli.log')[0], 'device set wlan1 autoconnect no')
+		self.assertNotIn('ip link set wlan1 down', self.read('nmcli.log'))
+		os.remove(self.folder + '/nm-dnsmasq-wlan1.pid')
+		self.run_until(100, 114)
+		self.assertNotIn('ip link set wlan1 down', self.read('nmcli.log'))
+		self.run_until(114, 200)
+		self.assertEqual(self.read('nmcli.log')[-2:], ['device set wlan1 managed no', 'ip link set wlan1 down'])
+		self.assertEqual(self.read('nmcli.log').count('ip link set wlan1 down'), 1)
+
+	def test_spare_interface_while_the_hotspot_starts(self):
+		self.spare(True)
+		self.run_until(0, 10)
+		self.share(os.getpid())
+		self.run_until(10, 60)
+		self.assertNotIn('ip link set wlan1 down', self.read('nmcli.log'))
+
+	def test_closed_spare_interface_is_left_alone(self):
+		self.spare(False)
+		self.run_until(0, 60)
+		self.assertEqual(self.read('nmcli.log'), [])
 
 	def test_never_off_with_zero_or_unknown_count(self):
 		self.share(os.getpid())
