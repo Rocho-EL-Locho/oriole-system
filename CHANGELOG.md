@@ -1,12 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.11.0 (2026-12-24)
 
 - WiFi hotspot, tried with a second phone: `oriole-suspend` keeps the phone awake while NetworkManager shares a connection
   over WiFi (logind sleep lock, so the desktop does not suspend either), and switches the hotspot off after 10 minutes without a
   connected device like Android. New setting `HOTSPOT_OFF_AFTER`.
 - `wlan1` can be used for a hotspot next to the WiFi connection; the hotspot button of Plasma picks it. Needs the
-  `networkmanager` fork r104 or later and bcmdhd-gs101 1.4. It is unmanaged otherwise, and `oriole-suspend` closes it again
+  `networkmanager` fork r104 or later and kernel r338. It is unmanaged otherwise, and `oriole-suspend` closes it again
   15 s after the hotspot has ended.
 
 ## 1.10.0 (2026-12-24)
