@@ -23,6 +23,7 @@ starting the old slot. That needs a kernel with a writable boot_lun_enabled (lin
 devinfo (packed): magic "DEVI" @0, version u16 major @4, minor @6, from @48 per slot 4 bytes: retry_count, flags
 (bit 0 unbootable, 1 successful, 2 active, 3 fastboot_ok) - see oriole-mark-boot-successful.
 """
+import argparse
 import glob
 import hashlib
 import os
@@ -202,12 +203,23 @@ def prune():
         print("removed " + path)
 
 
+def parse_args(args):
+    """Rejects anything unknown: `oriole-kernel-update --help` must never write a slot."""
+    p = argparse.ArgumentParser(prog="oriole-kernel-update", description=__doc__, allow_abbrev=False,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--status", action="store_true", help="show both slots and the kernels in them")
+    g.add_argument("--prune", action="store_true", help="remove module folders that belong to no slot and no package")
+    return p.parse_args(args)
+
+
 def main():
-    if "--status" in sys.argv[1:]:
+    a = parse_args(sys.argv[1:])
+    if a.status:
         return status()
     if os.geteuid() != 0:
         sys.exit("run as root")
-    if "--prune" in sys.argv[1:]:
+    if a.prune:
         return prune()
 
     d = read_devinfo()

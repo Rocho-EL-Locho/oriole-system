@@ -8,6 +8,8 @@
 - `wlan1` can be used for a hotspot next to the WiFi connection; the hotspot button of Plasma picks it. Needs the
   `networkmanager` fork r104 or later and kernel r338. It is unmanaged otherwise, and `oriole-suspend` closes it again
   15 s after the hotspot has ended.
+- `oriole-kernel-update` has `--help` and rejects unknown options. Before, any unknown option (also `--help`) wrote the kernel
+  into the other slot and switched to it.
 
 ## 1.10.0 (2026-12-24)
 

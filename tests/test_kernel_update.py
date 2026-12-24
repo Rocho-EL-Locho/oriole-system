@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Tests for oriole-kernel-update with fake partitions: python3 tests/test_kernel_update.py"""
+import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import os
 import tempfile
 import unittest
@@ -77,6 +79,15 @@ class KernelUpdate(unittest.TestCase):
         self.assertEqual(open(os.path.join(t, "state", "slot_a")).read().strip(), "7.3.9-r325")
         self.assertEqual(open(os.path.join(t, "state", "slot_b")).read().strip(), "7.3.9")
         self.assertEqual(open(self.lun).read().strip(), "1")       # boot LU A
+
+    def test_help_and_unknown_options_never_write(self):
+        for args, code in ((["--help"], 0), (["--hlep"], 2), (["now"], 2), (["--status", "--prune"], 2)):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as e:
+                    self.m.parse_args(args)
+            self.assertEqual(e.exception.code, code)
+        a = self.m.parse_args([])
+        self.assertFalse(a.status or a.prune)
 
     def test_read_only_boot_lun_changes_nothing(self):
         self.m.os.geteuid = lambda: 0
