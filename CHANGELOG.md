@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- WiFi hotspot, **not tried on the phone yet**: `oriole-suspend` keeps the phone awake while NetworkManager shares a connection
+- WiFi hotspot, tried with a second phone: `oriole-suspend` keeps the phone awake while NetworkManager shares a connection
   over WiFi (logind sleep lock, so the desktop does not suspend either), and switches the hotspot off after 10 minutes without a
   connected device like Android. New setting `HOTSPOT_OFF_AFTER`.
 - `wlan1` can be used for a hotspot next to the WiFi connection; the hotspot button of Plasma picks it. Needs the
