@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.10.0 (unreleased)
+## 1.10.0 (2026-12-24)
 
 - New `oriole-charge-limit`: a charge limit set in the energy settings of Plasma stays after a restart, also in the
   charging mode of the powered-off phone. Needs kernel r337 or later; on older kernels the units do nothing.
