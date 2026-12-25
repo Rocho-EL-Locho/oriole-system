@@ -56,6 +56,7 @@ install:
 	$(I644) config/50-oriole-watchdog.conf       $(DESTDIR)$(LIBDIR)/systemd/system.conf.d/50-oriole-watchdog.conf
 	$(I644) config/90-oriole-panic.conf          $(DESTDIR)$(LIBDIR)/sysctl.d/90-oriole-panic.conf
 	$(I644) config/tuned-oriole.conf             $(DESTDIR)$(UNITDIR)/tuned.service.d/50-oriole.conf
+	$(I644) config/rtkit-oriole.conf             $(DESTDIR)$(UNITDIR)/rtkit-daemon.service.d/50-oriole.conf
 	$(I644) config/tuned-ppd-oriole.conf         $(DESTDIR)$(UNITDIR)/tuned-ppd.service.d/50-oriole.conf
 	$(I644) config/oriole-powersave.conf         $(DESTDIR)$(LIBDIR)/tuned/profiles/oriole-powersave/tuned.conf
 	$(I644) config/oriole-video.js               $(DESTDIR)$(LIBDIR)/firefox-esr/defaults/pref/oriole-video.js
