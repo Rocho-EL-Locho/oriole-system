@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.12.0 (2026-12-25)
+
+- `rtkit-daemon` no longer dies after a few days with many suspends. It limits its own real-time CPU time to 200 ms, and the
+  kernel only resets that counter when a thread wakes up while it is real-time. rtkit goes back to normal scheduling before it
+  sleeps, so the time added up over the suspends until the kernel killed it. A drop-in for `rtkit-daemon.service` leaves this one
+  limit out and keeps the others; systemd also restarts the service if it fails. Load test on the phone: the old service was
+  killed after 418 requests, the new one answered all 1589.
+
 ## 1.11.0 (2026-12-24)
 
 - WiFi hotspot, tried with a second phone: `oriole-suspend` keeps the phone awake while NetworkManager shares a connection
