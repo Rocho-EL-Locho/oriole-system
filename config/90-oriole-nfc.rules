@@ -1,0 +1,2 @@
+# neard only if there is an NFC chip. It leaves the chip off until oriole-nfc asks for it
+ACTION=="add", SUBSYSTEM=="nfc", TAG+="systemd", ENV{SYSTEMD_WANTS}+="neard.service"

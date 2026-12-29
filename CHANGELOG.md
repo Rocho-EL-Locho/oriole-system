@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- New: `oriole-nfc` for NFC tags, needs a kernel with the driver (after r339) and `neard`. The phone looks for tags while the screen
+  is on and unlocked. A link or the access data of a Wi-Fi network shows as a notification and is used when you tap it.
+  `oriole-nfc write` writes links and texts. Tried in a virtual machine with neard 0.20 and a simulated NTAG215, **not on the phone
+  yet**.
+
 ## 1.12.0 (2026-12-25)
 
 - `rtkit-daemon` no longer dies after a few days with many suspends. It limits its own real-time CPU time to 200 ms, and the

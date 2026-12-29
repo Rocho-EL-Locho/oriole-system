@@ -1,0 +1,392 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""oriole-nfc: NFC tags like on Android, on top of neard.
+
+  oriole-nfc on | off | status
+  oriole-nfc write https://example.org      onto the next tag held to the phone (overwrites what is there)
+  oriole-nfc write --text "some text"
+  oriole-nfc daemon                         what the user service runs
+
+The phone looks for tags only while the screen is on and unlocked, as Android does. Otherwise the chip is off. A link on a tag shows as a
+notification and opens when you tap it, never by itself. Access data for a Wi-Fi network can be used the same way.
+"""
+import argparse
+import glob
+import html
+import os
+import sys
+import time
+from urllib.parse import urlsplit
+
+from gi.repository import Gio, GLib, GLibUnix
+
+NEARD, ADAPTER, TAG, RECORD = "org.neard", "org.neard.Adapter", "org.neard.Tag", "org.neard.Record"
+OBJECTS, PROPERTIES = "org.freedesktop.DBus.ObjectManager", "org.freedesktop.DBus.Properties"
+LOGIN, SESSION = "org.freedesktop.login1", "org.freedesktop.login1.Session"
+SAVER, SAVER_PATH = "org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver"
+NOTES, NOTES_PATH = "org.freedesktop.Notifications", "/org/freedesktop/Notifications"
+NM = "org.freedesktop.NetworkManager"
+OPEN = ("http", "https", "mailto", "geo")       # what a tag may open; everything else is only shown
+AGAIN = 10          # s: a tag that is lost and found again within this time is still the same visit
+OFF = (os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")) + "/oriole-nfc-off"
+PANEL = os.environ.get("ORIOLE_PANEL", "/sys/class/drm/card*-DSI-*/dpms")
+
+GERMAN = {"Link on the tag": "Link auf der NFC-Karte", "Open": "Öffnen", "Text on the tag": "Text auf der NFC-Karte",
+          "Wi-Fi network on the tag": "WLAN-Zugang auf der NFC-Karte", "Connect": "Verbinden", "NFC tag": "NFC-Karte"}
+
+
+def _(t):
+    return GERMAN.get(t, t) if (os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or "").startswith("de") else t
+
+
+def log(*t):
+    print(*t, flush=True)
+
+
+def content(record):
+    """(title, text, button, what the button does) or None"""
+    kind = record.get("Type", "")
+    uri = record.get("URI")
+    if uri and kind in ("URI", "SmartPoster"):
+        uri = "".join(c for c in uri if c.isprintable())
+        if urlsplit(uri).scheme.lower() in OPEN:
+            return _("Link on the tag"), uri, _("Open"), ("open", uri)
+        return _("NFC tag"), uri, None, None
+    if record.get("SSID"):
+        return _("Wi-Fi network on the tag"), record["SSID"], _("Connect"), ("wifi", record["SSID"], record.get("Passphrase", ""))
+    if record.get("Representation"):
+        return _("Text on the tag"), record["Representation"], None, None
+    return None
+
+
+class Neard:
+    """the first NFC adapter; everything asynchronous, a request to the chip can take seconds"""
+
+    def __init__(self, bus, record=None, tag=None, gone=None, there=None):
+        self.bus, self.record, self.tag, self.gone, self.there = bus, record, tag, gone, there
+        self.adapter, self.tags = None, set()
+        bus.signal_subscribe(NEARD, OBJECTS, "InterfacesAdded", None, None, 0, lambda c, s, p, i, n, a: self.added(*a.unpack()))
+        bus.signal_subscribe(NEARD, OBJECTS, "InterfacesRemoved", None, None, 0, lambda c, s, p, i, n, a: self.removed(*a.unpack()))
+        Gio.bus_watch_name_on_connection(bus, NEARD, 0, lambda *a: self.list(), lambda *a: self.lost())
+
+    def list(self):
+        def done(bus, r):
+            try:
+                for path, interfaces in bus.call_finish(r).unpack()[0].items():
+                    self.added(path, interfaces)
+            except GLib.Error as e:
+                log("neard:", e.message)
+        self.bus.call(NEARD, "/", OBJECTS, "GetManagedObjects", None, None, 0, 10000, None, done)
+
+    def lost(self):
+        self.adapter, self.tags = None, set()
+
+    def added(self, path, interfaces):
+        if ADAPTER in interfaces and not self.adapter:
+            self.adapter = path
+            self.there and self.there()
+        if TAG in interfaces and path not in self.tags:
+            self.tags.add(path)
+            self.tag and self.tag(path, interfaces[TAG])
+        if RECORD in interfaces:
+            self.record and self.record(path, interfaces[RECORD])
+
+    def removed(self, path, interfaces):
+        if path == self.adapter:
+            self.lost()
+        elif path in self.tags and TAG in interfaces:
+            self.tags.discard(path)
+            self.gone and self.gone()
+
+    def call(self, method, args=None, done=None, path=None, interface=ADAPTER, timeout=35000):
+        def answer(bus, r):
+            error = None
+            try:
+                bus.call_finish(r)
+            except GLib.Error as e:
+                error = e.message
+            done and done(error)
+        self.bus.call(NEARD, path or self.adapter, interface, method, args, None, 0, timeout, None, answer)
+
+    def state(self, done):
+        def answer(bus, r):
+            try:
+                done(bus.call_finish(r).unpack()[0])
+            except GLib.Error:
+                done({})
+        self.bus.call(NEARD, self.adapter, PROPERTIES, "GetAll", GLib.Variant("(s)", (ADAPTER,)), None, 0, 5000, None, answer)
+
+    def power(self, on, done):
+        self.call("Set", GLib.Variant("(ssv)", (ADAPTER, "Powered", GLib.Variant("b", on))), done, interface=PROPERTIES)
+
+
+class Search:
+    """brings the chip to what is wanted, one step after the other"""
+
+    def __init__(self, neard, later=GLib.timeout_add):
+        self.neard, self.later = neard, later
+        self.wanted = self.powered = self.polling = self.busy = False
+        self.failed = 0
+
+    def want(self, on):
+        if on != self.wanted:
+            self.wanted, self.failed = on, 0
+            self.step()
+
+    def reset(self):
+        """another neard, the state is unknown"""
+        self.wanted = self.powered = self.polling = self.busy = False
+
+    def tag_gone(self):
+        self.polling = False
+        self.step()
+
+    def step(self):
+        n = self.neard
+        if self.busy or not n.adapter:
+            return False
+        if self.wanted and not self.powered:
+            self.do(lambda done: n.power(True, done), powered=True)
+        elif self.wanted and not self.polling and not n.tags:
+            self.do(lambda done: n.call("StartPollLoop", GLib.Variant("(s)", ("Initiator",)), done), polling=True)
+        elif not self.wanted and self.polling:
+            # fails if a tag was found in the meantime, then the search is over anyway
+            self.do(lambda done: n.call("StopPollLoop", None, lambda e: done(None)), polling=False)
+        elif not self.wanted and self.powered:
+            self.do(lambda done: n.power(False, done), powered=False)
+        return False
+
+    def do(self, what, **after):
+        self.busy = True
+
+        def done(error):
+            self.busy = False
+            if error:
+                # the chip was off for system sleep, or does not answer; the pauses grow, the phone must not be kept busy
+                self.failed += 1
+                if self.failed in (1, 5):
+                    log("NFC: %s (%s)" % (error, ", ".join(after)))
+                # neard says "Failed" to everything, so start over: also right if the chip is on and neard does not know
+                self.busy = True
+                self.neard.power(False, lambda e: self.neard.state(self.after_error))
+                return
+            self.failed = 0
+            for k, v in after.items():
+                setattr(self, k, v)
+            self.step()
+        what(done)
+
+    def after_error(self, state):
+        self.busy, self.powered, self.polling = False, state.get("Powered", False), state.get("Polling", False)
+        self.later(min(500 << self.failed, 60000), self.step)
+
+
+class Daemon:
+    def __init__(self, system, session):
+        self.system, self.session = system, session
+        self.locked, self.saver, self.note, self.action, self.shown = True, False, 0, None, {}
+        self.neard = Neard(system, self.record, gone=lambda: self.search.tag_gone(), there=lambda: (self.search.reset(), self.update()))
+        self.search = Search(self.neard)
+        session.signal_subscribe(NOTES, NOTES, "ActionInvoked", NOTES_PATH, None, 0, lambda c, s, p, i, n, a: self.tapped(*a.unpack()))
+        session.signal_subscribe(None, SAVER, "ActiveChanged", SAVER_PATH, None, 0, lambda c, s, p, i, n, a: self.set(saver=a.unpack()[0]))
+        self.watch_lock()
+        self.timer = 0
+        self.config = Gio.File.new_for_path(OFF).monitor_file(0, None)
+        self.config.connect("changed", lambda *a: self.update())
+        self.update()
+
+    def watch_lock(self):
+        """logind knows it from Plasma as well as from Phosh; Plasma also tells it on its own bus"""
+        self.locked = False
+        try:
+            user = self.system.call_sync(LOGIN, "/org/freedesktop/login1", LOGIN + ".Manager", "GetUser", GLib.Variant("(u)", (os.getuid(),)),
+                                         None, 0, 3000, None).unpack()[0]
+            path = self.system.call_sync(LOGIN, user, PROPERTIES, "Get", GLib.Variant("(ss)", (LOGIN + ".User", "Display")), None, 0, 3000,
+                                         None).unpack()[0][1]
+            self.locked = self.system.call_sync(LOGIN, path, PROPERTIES, "Get", GLib.Variant("(ss)", (SESSION, "LockedHint")), None, 0, 3000,
+                                                None).unpack()[0]
+            self.system.signal_subscribe(LOGIN, PROPERTIES, "PropertiesChanged", path, None, 0, lambda c, s, p, i, n, a: (
+                lambda v: v is not None and self.set(locked=v))(a.unpack()[1].get("LockedHint")))
+        except GLib.Error as e:
+            log("Lock state from logind:", e.message)
+        try:
+            self.saver = self.session.call_sync(SAVER, SAVER_PATH, SAVER, "GetActive", None, None, Gio.DBusCallFlags.NO_AUTO_START, 3000,
+                                                None).unpack()[0]
+        except GLib.Error:
+            pass            # Phosh
+
+    def set(self, **new):
+        for k, v in new.items():
+            setattr(self, k, v)
+        self.update()
+
+    def screen_on(self):
+        for p in glob.glob(PANEL):
+            try:
+                with open(p) as f:
+                    return f.read().strip() != "Off"
+            except OSError:
+                pass
+        return True
+
+    def update(self):
+        possible = not self.locked and not self.saver and not os.path.exists(OFF) and bool(self.neard.adapter)
+        self.search.want(possible and self.screen_on())
+        # nobody announces the screen; look every two seconds, but only while it matters
+        if possible and not self.timer:
+            self.timer = GLib.timeout_add_seconds(2, self.look)
+        elif not possible and self.timer:
+            GLib.source_remove(self.timer)
+            self.timer = 0
+        return False
+
+    def look(self):
+        self.search.want(self.screen_on())
+        return True
+
+    def record(self, path, record):
+        c = content(record)
+        if not c:
+            return
+        now, before = time.monotonic(), self.shown.get(c[:2], -AGAIN)
+        self.shown = {k: v for k, v in self.shown.items() if now - v < AGAIN}
+        self.shown[c[:2]] = now
+        if now - before < AGAIN:
+            return
+        title, text, button, action = c
+        text = text if len(text) <= 300 else text[:300] + "…"
+        actions = ["default", button, "go", button] if button else []
+        try:
+            self.note = self.session.call_sync(NOTES, NOTES_PATH, NOTES, "Notify", GLib.Variant("(susssasa{sv}i)", (
+                "NFC", self.note, "nfc-symbolic", title, html.escape(text), actions, {"desktop-entry": GLib.Variant("s", "oriole-nfc")}, -1)),
+                None, 0, 5000, None).unpack()[0]
+            self.action = action
+        except GLib.Error as e:
+            log("Notification:", e.message)
+
+    def tapped(self, note, key):
+        if note != self.note or not self.action:
+            return
+        action, self.action = self.action, None
+        if action[0] == "open":
+            try:
+                Gio.AppInfo.launch_default_for_uri(action[1], None)
+            except GLib.Error as e:
+                log("Open:", e.message)
+        else:
+            self.connect(*action[1:])
+
+    def connect(self, ssid, key):
+        s = {"connection": {"type": GLib.Variant("s", "802-11-wireless"), "id": GLib.Variant("s", ssid)},
+             "802-11-wireless": {"ssid": GLib.Variant("ay", ssid.encode())}}
+        if key:
+            s["802-11-wireless-security"] = {"key-mgmt": GLib.Variant("s", "wpa-psk"), "psk": GLib.Variant("s", key)}
+
+        def done(bus, r):
+            try:
+                bus.call_finish(r)
+            except GLib.Error as e:
+                log("Wi-Fi:", e.message)
+        self.system.call(NM, "/org/freedesktop/NetworkManager", NM, "AddAndActivateConnection",
+                         GLib.Variant("(a{sa{sv}}oo)", (s, "/", "/")), None, 0, 20000, None, done)
+
+
+def daemon():
+    loop = GLib.MainLoop()
+    d = Daemon(Gio.bus_get_sync(Gio.BusType.SYSTEM), Gio.bus_get_sync(Gio.BusType.SESSION))
+    stopping = []
+
+    def stop():
+        if stopping:            # the second signal
+            loop.quit()
+            return True
+        # the chip off first
+        stopping.append(1)
+        d.update = d.look = lambda: False
+        d.search.want(False)
+        GLib.timeout_add(50, lambda: (not d.neard.adapter or not (d.search.powered or d.search.busy)) and loop.quit() or True)
+        GLib.timeout_add_seconds(3, loop.quit)
+        return True
+    for s in (2, 15):
+        GLibUnix.signal_add(GLib.PRIORITY_HIGH, s, stop)
+    loop.run()
+    return 0
+
+
+def write(a):
+    if bool(a.link) == bool(a.text):
+        print("Either a link or --text.")
+        return 1
+    if a.link and not urlsplit(a.link).scheme:
+        print("A link needs its beginning, for example https://")
+        return 1
+    if os.path.exists(OFF):
+        print("NFC is off: oriole-nfc on")
+        return 1
+    loop, result = GLib.MainLoop(), []
+    values = {"Type": GLib.Variant("s", "URI"), "URI": GLib.Variant("s", a.link)} if a.link else {
+        "Type": GLib.Variant("s", "Text"), "Encoding": GLib.Variant("s", "UTF-8"), "Language": GLib.Variant("s", "de"),
+        "Representation": GLib.Variant("s", a.text)}
+
+    def end(text, code):
+        result[:] = [text, code]
+        loop.quit()
+
+    def tag(path, tag):
+        if tag.get("ReadOnly"):
+            return end("This tag is write protected.", 1)
+        print("Writing, hold still ...")
+        # once neard has read it: it refuses while it is still at it
+        GLib.timeout_add(700, lambda: n.call("Write", GLib.Variant("(a{sv})", (values,)), lambda e: end(
+            "Not written: %s" % e if e else "Written.", 1 if e else 0), path=path, interface=TAG))
+    n = Neard(Gio.bus_get_sync(Gio.BusType.SYSTEM), tag=tag)
+    GLib.timeout_add_seconds(a.wait, lambda: end("No tag found. The screen has to be on and unlocked.", 1))
+    print("Hold the tag to the back of the phone.")
+    loop.run()
+    print(result[0])
+    return result[1]
+
+
+def status():
+    out = {}
+
+    def there():
+        out["there"] = True
+        loop.quit()
+    loop = GLib.MainLoop()
+    n = Neard(Gio.bus_get_sync(Gio.BusType.SYSTEM), there=there)
+    GLib.timeout_add(1500, loop.quit)
+    loop.run()
+    if not out:
+        print("No NFC chip (kernel without the driver, or neard does not run).")
+        return 1
+    p = n.bus.call_sync(NEARD, n.adapter, PROPERTIES, "GetAll", GLib.Variant("(s)", (ADAPTER,)), None, 0, 5000, None).unpack()[0]
+    print("NFC is %s. Chip %s, %s." % ("off" if os.path.exists(OFF) else "on", "on" if p.get("Powered") else "off",
+          "a tag is there" if n.tags else "looking for tags" if p.get("Polling") else "not looking"))
+    return 0
+
+
+def main(argv):
+    p = argparse.ArgumentParser(prog="oriole-nfc", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    s = p.add_subparsers(dest="what", required=True)
+    for name in ("on", "off", "status", "daemon"):
+        s.add_parser(name)
+    w = s.add_parser("write")
+    w.add_argument("link", nargs="?")
+    w.add_argument("--text")
+    w.add_argument("--wait", type=int, default=30)
+    a = p.parse_args(argv)
+    if a.what == "write":
+        return write(a)
+    if a.what in ("on", "off"):
+        if a.what == "off":
+            os.makedirs(os.path.dirname(OFF), exist_ok=True)
+            open(OFF, "w").close()
+        elif os.path.exists(OFF):
+            os.unlink(OFF)
+        return 0
+    return {"status": status, "daemon": daemon}[a.what]()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

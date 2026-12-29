@@ -83,6 +83,12 @@ iPhone every second).
 More background on the sleep work (German):
 [docs/suspend/2026-11-11-s2-3-naechste-schritte.md](https://github.com/Rocho-EL-Locho/pixel6-nura-postmarketos-unofficial/blob/main/docs/suspend/2026-11-11-s2-3-naechste-schritte.md).
 
+**oriole-nfc** (`oriole-nfc.service` of the user, needs a kernel with the driver for the ST21NFCD and `neard`) looks for NFC tags
+while the screen is on and unlocked, as Android does; otherwise the chip is off. A link on a tag shows as a notification and opens
+when you tap it, never by itself; the access data of a Wi-Fi network likewise. `oriole-nfc write https://example.org` or
+`--text "..."` writes a tag. `oriole-nfc off` and `on` switch it. The user has to be in the group `plugdev`. Paying does not work: the
+keys for that belong to Google and the banks. **Not tried on the phone yet.**
+
 ## Safe upgrades
 
 `oriole-upgrade` (as root) upgrades the system the careful way: it shows the plan first, marks changes to the boot
@@ -128,6 +134,11 @@ Each kernel build has its own module folder; the kernel package keeps the folder
 | `src/oriole-haptics-calibration` | `/usr/lib/oriole-system/oriole-haptics-calibration` |
 | `src/tuned-quiet` | `/usr/lib/oriole-system/tuned-quiet` |
 | `config/tuned-ppd.conf` | `/usr/lib/oriole-system/tuned-ppd.conf` |
+| `src/oriole-nfc` | `/usr/bin/oriole-nfc` |
+| `systemd/oriole-nfc.service` | `/usr/lib/systemd/user/oriole-nfc.service` |
+| `config/90-oriole-nfc.rules` | `/usr/lib/udev/rules.d/90-oriole-nfc.rules` |
+| `config/oriole-nfc-dbus.conf` | `/usr/share/dbus-1/system.d/oriole-nfc.conf` |
+| `config/neard-oriole.conf` | `/usr/lib/systemd/system/neard.service.d/50-oriole.conf` |
 | `src/oriole-sleep-hook` | `/usr/lib/systemd/system-sleep/oriole-sleep` |
 | `src/oriole-charging-mode-generator` | `/usr/lib/systemd/system-generators/oriole-charging-mode-generator` |
 | `systemd/*.service`, `*.timer`, `*.target`, `*.path` | `/usr/lib/systemd/system/` |
@@ -182,6 +193,7 @@ lines, comments with `#`.
   Fixed delays as before the activity check: `SUSPEND_AFTER_WAKEUP=20`, `SUSPEND_AFTER_SCREEN_OFF=60`,
   `ACTIVITY_THRESHOLD=0` in `/etc/oriole-suspend.conf`.
 - WiFi during sleep: `WIFI_IN_SLEEP=off`. Deeper CPU idle: `DEEP_IN_SLEEP=0` and/or `C2_IN_SLEEP=off`.
+- NFC: `oriole-nfc off`; without the driver: `/etc/modprobe.d/nfc-off.conf` with `install st-nci_i2c /bin/false`.
 - WiFi recovery: `systemctl disable --now oriole-wifi-recovery`.
 - Charging display: `touch /etc/oriole-charging-mode-off` = normal start even on the cable. Probe without
   powering off: `touch /var/lib/oriole-charging-mode-probe`, reboot.

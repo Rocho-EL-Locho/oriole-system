@@ -29,6 +29,7 @@ install:
 	$(I755) src/oriole-haptics-calibration       $(DESTDIR)$(PROGDIR)/oriole-haptics-calibration
 	$(I755) src/tuned-quiet                      $(DESTDIR)$(PROGDIR)/tuned-quiet
 	$(I644) config/tuned-ppd.conf                $(DESTDIR)$(PROGDIR)/tuned-ppd.conf
+	$(I755) src/oriole-nfc                       $(DESTDIR)$(PREFIX)/bin/oriole-nfc
 	$(I755) src/oriole-sleep-hook                $(DESTDIR)$(LIBDIR)/systemd/system-sleep/oriole-sleep
 	$(I755) src/oriole-charging-mode-generator   $(DESTDIR)$(LIBDIR)/systemd/system-generators/oriole-charging-mode-generator
 	# units
@@ -45,7 +46,13 @@ install:
 	$(I644) systemd/oriole-charge-limit-save.service    $(DESTDIR)$(UNITDIR)/oriole-charge-limit-save.service
 	$(I644) systemd/oriole-time.service                 $(DESTDIR)$(UNITDIR)/oriole-time.service
 	$(I644) systemd/oriole-time.timer                   $(DESTDIR)$(UNITDIR)/oriole-time.timer
+	$(I644) systemd/oriole-nfc.service                  $(DESTDIR)$(LIBDIR)/systemd/user/oriole-nfc.service
+	mkdir -p $(DESTDIR)$(LIBDIR)/systemd/user/graphical-session.target.wants
+	ln -sf ../oriole-nfc.service $(DESTDIR)$(LIBDIR)/systemd/user/graphical-session.target.wants/oriole-nfc.service
 	# configuration
+	$(I644) config/90-oriole-nfc.rules           $(DESTDIR)$(LIBDIR)/udev/rules.d/90-oriole-nfc.rules
+	$(I644) config/oriole-nfc-dbus.conf          $(DESTDIR)$(PREFIX)/share/dbus-1/system.d/oriole-nfc.conf
+	$(I644) config/neard-oriole.conf             $(DESTDIR)$(UNITDIR)/neard.service.d/50-oriole.conf
 	$(I644) config/oriole-suspend.conf           $(DESTDIR)$(SYSCONFDIR)/oriole-suspend.conf
 	$(I644) config/90-google-oriole-suspend.conf $(DESTDIR)$(LIBDIR)/systemd/sleep.conf.d/90-google-oriole-suspend.conf
 	$(I644) config/90-oriole-wakeup.rules        $(DESTDIR)$(LIBDIR)/udev/rules.d/90-oriole-wakeup.rules
@@ -87,6 +94,7 @@ check:
 	sh tests/test-unit-order.sh
 	python3 tests/test_oriole_suspend.py
 	python3 tests/test_wifi_recovery.py
+	python3 -W ignore tests/test_nfc.py
 	python3 tests/test_oriole_upgrade.py
 	python3 tests/test_kernel_update.py
 	python3 tests/test_boot_log.py

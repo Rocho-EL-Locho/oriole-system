@@ -1,0 +1,14 @@
+[Unit]
+Description=Pixel 6: NFC tags while the screen is on and unlocked
+# kernels without the driver
+ConditionPathExists=/sys/class/nfc/nfc0
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/oriole-nfc daemon
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=graphical-session.target
