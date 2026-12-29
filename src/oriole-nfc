@@ -27,12 +27,17 @@ SAVER, SAVER_PATH = "org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver
 NOTES, NOTES_PATH = "org.freedesktop.Notifications", "/org/freedesktop/Notifications"
 NM = "org.freedesktop.NetworkManager"
 OPEN = ("http", "https", "mailto", "geo")       # what a tag may open; everything else is only shown
+AGENT_PATH = "/org/oriole/Nfc"
+AGENT_XML = """<node><interface name="org.neard.HandoverAgent">
+<method name="RequestOOB"><arg type="a{sv}" direction="in"/><arg type="a{sv}" direction="out"/></method>
+<method name="PushOOB"><arg type="a{sv}" direction="in"/></method><method name="Release"/></interface></node>"""
 AGAIN = 10          # s: a tag that is lost and found again within this time is still the same visit
 OFF = (os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")) + "/oriole-nfc-off"
 PANEL = os.environ.get("ORIOLE_PANEL", "/sys/class/drm/card*-DSI-*/dpms")
 
 GERMAN = {"Link on the tag": "Link auf der NFC-Karte", "Open": "Öffnen", "Text on the tag": "Text auf der NFC-Karte",
-          "Wi-Fi network on the tag": "WLAN-Zugang auf der NFC-Karte", "Connect": "Verbinden", "NFC tag": "NFC-Karte"}
+          "Wi-Fi network on the tag": "WLAN-Zugang auf der NFC-Karte", "open, without encryption": "offen, ohne Verschlüsselung",
+         "Link that hides its destination": "Link, der sein Ziel verschleiert", "Connect": "Verbinden", "NFC tag": "NFC-Karte"}
 
 
 def _(t):
@@ -43,19 +48,63 @@ def log(*t):
     print(*t, flush=True)
 
 
+def fields(data):
+    """the type-length-value list of Wi-Fi Protected Setup; None if it is broken"""
+    out, data = {}, bytes(data)
+    while data:
+        n = int.from_bytes(data[2:4], "big")
+        if len(data) < 4 + n:
+            return None
+        out.setdefault(int.from_bytes(data[:2], "big"), data[4:4 + n])
+        data = data[4 + n:]
+    return out
+
+
+def wifi(payload):
+    """(name, password) from a tag with the access data of a network, as Android and many routers write it"""
+    credential = fields((fields(payload) or {}).get(0x100e, b"")) or {}
+    try:
+        name, key = credential.get(0x1045, b"").decode(), credential.get(0x1027, b"").decode()
+    except UnicodeDecodeError:
+        return None
+    if not 0 < len(name.encode()) <= 32 or not name.isprintable() or key and not (8 <= len(key) <= 64 and key.isascii() and key.isprintable()):
+        return None
+    return name, key
+
+
+def host(uri):
+    """what the browser will really talk to, in plain letters; None if the link tries to hide it"""
+    try:
+        u = urlsplit(uri)
+        name = (u.hostname or "").encode("idna").decode()
+        u.port
+    except ValueError:
+        return None
+    # https://bank.example@evil.example goes to the second one, and browsers read \ as /
+    return name if name and "@" not in u.netloc and "\\" not in uri and len(name) <= 100 else None
+
+
 def content(record):
     """(title, text, button, what the button does) or None"""
     kind = record.get("Type", "")
     uri = record.get("URI")
     if uri and kind in ("URI", "SmartPoster"):
         uri = "".join(c for c in uri if c.isprintable())
-        if urlsplit(uri).scheme.lower() in OPEN:
+        try:
+            scheme = urlsplit(uri).scheme.lower()
+        except ValueError:
+            scheme = ""
+        if scheme in ("http", "https"):
+            name = host(uri)
+            return (_("Link on the tag") + ": " + name, uri, _("Open"), ("open", uri)) if name else (_("Link that hides its destination"), uri, None, None)
+        if scheme in OPEN:
             return _("Link on the tag"), uri, _("Open"), ("open", uri)
         return _("NFC tag"), uri, None, None
-    if record.get("SSID"):
-        return _("Wi-Fi network on the tag"), record["SSID"], _("Connect"), ("wifi", record["SSID"], record.get("Passphrase", ""))
+    if record.get("MIME") == "application/vnd.wfa.wsc":
+        w = wifi(record.get("MIMEPayload", []))
+        return w and (_("Wi-Fi network on the tag"), w[0] if w[1] else "%s (%s)" % (w[0], _("open, without encryption")), _("Connect"), ("wifi", *w))
     if record.get("Representation"):
-        return _("Text on the tag"), record["Representation"], None, None
+        return _("Text on the tag"), "".join(c for c in record["Representation"] if c.isprintable() or c == "\n"), None, None
     return None
 
 
@@ -152,6 +201,10 @@ class Search:
         elif not self.wanted and self.polling:
             # fails if a tag was found in the meantime, then the search is over anyway
             self.do(lambda done: n.call("StopPollLoop", None, lambda e: done(None)), polling=False)
+        elif not self.wanted and self.powered and n.tags:
+            # a card in the case of the phone: the chip stays on as long as it is in use
+            tag = n.tags.pop()
+            self.do(lambda done: n.call("Deactivate", None, lambda e: done(None), path=tag, interface=TAG))
         elif not self.wanted and self.powered:
             self.do(lambda done: n.power(False, done), powered=False)
         return False
@@ -184,8 +237,9 @@ class Search:
 class Daemon:
     def __init__(self, system, session):
         self.system, self.session = system, session
-        self.locked, self.saver, self.note, self.action, self.shown = True, False, 0, None, {}
-        self.neard = Neard(system, self.record, gone=lambda: self.search.tag_gone(), there=lambda: (self.search.reset(), self.update()))
+        self.locked, self.watched, self.saver, self.note, self.action, self.shown = True, False, False, 0, None, {}
+        self.neard = Neard(system, self.record, gone=lambda: self.search.tag_gone(), there=self.there)
+        system.register_object(AGENT_PATH, Gio.DBusNodeInfo.new_for_xml(AGENT_XML).interfaces[0], self.agent, None, None)
         self.search = Search(self.neard)
         session.signal_subscribe(NOTES, NOTES, "ActionInvoked", NOTES_PATH, None, 0, lambda c, s, p, i, n, a: self.tapped(*a.unpack()))
         session.signal_subscribe(None, SAVER, "ActiveChanged", SAVER_PATH, None, 0, lambda c, s, p, i, n, a: self.set(saver=a.unpack()[0]))
@@ -196,24 +250,39 @@ class Daemon:
         self.update()
 
     def watch_lock(self):
-        """logind knows it from Plasma as well as from Phosh; Plasma also tells it on its own bus"""
-        self.locked = False
+        """logind knows it from Plasma as well as from Phosh; Plasma also tells it on its own bus. Locked as long as nobody says otherwise"""
         try:
             user = self.system.call_sync(LOGIN, "/org/freedesktop/login1", LOGIN + ".Manager", "GetUser", GLib.Variant("(u)", (os.getuid(),)),
                                          None, 0, 3000, None).unpack()[0]
             path = self.system.call_sync(LOGIN, user, PROPERTIES, "Get", GLib.Variant("(ss)", (LOGIN + ".User", "Display")), None, 0, 3000,
                                          None).unpack()[0][1]
+            if not self.watched:
+                self.system.signal_subscribe(LOGIN, PROPERTIES, "PropertiesChanged", path, None, 0, lambda c, s, p, i, n, a: (
+                    lambda v: v is not None and self.set(locked=v))(a.unpack()[1].get("LockedHint")))
+                self.watched = True
             self.locked = self.system.call_sync(LOGIN, path, PROPERTIES, "Get", GLib.Variant("(ss)", (SESSION, "LockedHint")), None, 0, 3000,
                                                 None).unpack()[0]
-            self.system.signal_subscribe(LOGIN, PROPERTIES, "PropertiesChanged", path, None, 0, lambda c, s, p, i, n, a: (
-                lambda v: v is not None and self.set(locked=v))(a.unpack()[1].get("LockedHint")))
         except GLib.Error as e:
-            log("Lock state from logind:", e.message)
+            log("Lock state from logind, trying again:", e.message)
+            GLib.timeout_add_seconds(30, lambda: (self.watch_lock(), self.update()) and False)
         try:
             self.saver = self.session.call_sync(SAVER, SAVER_PATH, SAVER, "GetActive", None, None, Gio.DBusCallFlags.NO_AUTO_START, 3000,
                                                 None).unpack()[0]
         except GLib.Error:
             pass            # Phosh
+
+    def there(self):
+        self.search.reset()
+        self.update()
+        # neard does not keep the access data of a network as a record, it hands them to an agent
+        self.neard.call("RegisterHandoverAgent", GLib.Variant("(os)", (AGENT_PATH, "wifi")), lambda e: e and log("Wi-Fi tags:", e),
+                        path="/org/neard", interface="org.neard.AgentManager")
+
+    def agent(self, bus, sender, path, interface, method, args, reply):
+        # neard waits for the answer and does nothing else meanwhile
+        reply.return_value(GLib.Variant("(a{sv})", ({},)) if method == "RequestOOB" else None)
+        if method == "PushOOB" and args.unpack()[0].get("WSC"):
+            GLib.idle_add(lambda: self.record(path, {"MIME": "application/vnd.wfa.wsc", "MIMEPayload": args.unpack()[0]["WSC"]}))
 
     def set(self, **new):
         for k, v in new.items():
@@ -246,7 +315,7 @@ class Daemon:
 
     def record(self, path, record):
         c = content(record)
-        if not c:
+        if not c or self.locked or self.saver:
             return
         now, before = time.monotonic(), self.shown.get(c[:2], -AGAIN)
         self.shown = {k: v for k, v in self.shown.items() if now - v < AGAIN}
@@ -265,7 +334,7 @@ class Daemon:
             log("Notification:", e.message)
 
     def tapped(self, note, key):
-        if note != self.note or not self.action:
+        if note != self.note or not self.action or self.locked or self.saver:
             return
         action, self.action = self.action, None
         if action[0] == "open":
@@ -277,7 +346,8 @@ class Daemon:
             self.connect(*action[1:])
 
     def connect(self, ssid, key):
-        s = {"connection": {"type": GLib.Variant("s", "802-11-wireless"), "id": GLib.Variant("s", ssid)},
+        # an open network of that name could be anywhere, the phone must not join it by itself
+        s = {"connection": {"type": GLib.Variant("s", "802-11-wireless"), "id": GLib.Variant("s", ssid), "autoconnect": GLib.Variant("b", bool(key))},
              "802-11-wireless": {"ssid": GLib.Variant("ay", ssid.encode())}}
         if key:
             s["802-11-wireless-security"] = {"key-mgmt": GLib.Variant("s", "wpa-psk"), "psk": GLib.Variant("s", key)}
@@ -323,7 +393,7 @@ def write(a):
     if os.path.exists(OFF):
         print("NFC is off: oriole-nfc on")
         return 1
-    loop, result = GLib.MainLoop(), []
+    loop, result, sent = GLib.MainLoop(), [], []
     values = {"Type": GLib.Variant("s", "URI"), "URI": GLib.Variant("s", a.link)} if a.link else {
         "Type": GLib.Variant("s", "Text"), "Encoding": GLib.Variant("s", "UTF-8"), "Language": GLib.Variant("s", "de"),
         "Representation": GLib.Variant("s", a.text)}
@@ -337,9 +407,21 @@ def write(a):
             return end("This tag is write protected.", 1)
         print("Writing, hold still ...")
         # once neard has read it: it refuses while it is still at it
-        GLib.timeout_add(700, lambda: n.call("Write", GLib.Variant("(a{sv})", (values,)), lambda e: end(
-            "Not written: %s" % e if e else "Written.", 1 if e else 0), path=path, interface=TAG))
-    n = Neard(Gio.bus_get_sync(Gio.BusType.SYSTEM), tag=tag)
+        GLib.timeout_add(700, lambda: (sent.append(path), n.call("Write", GLib.Variant("(a{sv})", (values,)), answer, path=path, interface=TAG))
+                         and False)
+
+    def answer(error):
+        if error:
+            end("Not written: %s" % error, 1)
+        else:
+            GLib.timeout_add_seconds(8, lambda: end("Written, but the tag could not be read again. Try it once more.", 1))
+
+    def record(path, record):
+        """neard reads the tag again afterwards. Its answer alone is not enough, neard 0.20 gives it before it has written anything"""
+        if sent and path.startswith(sent[0] + "/"):
+            same = record.get("URI") == a.link if a.link else record.get("Representation") == a.text
+            end("Written." if same else "The tag says something else than what was written. Try it once more.", 0 if same else 1)
+    n = Neard(Gio.bus_get_sync(Gio.BusType.SYSTEM), tag=tag, record=record, gone=lambda: sent and end("The tag was taken away too early.", 1))
     GLib.timeout_add_seconds(a.wait, lambda: end("No tag found. The screen has to be on and unlocked.", 1))
     print("Hold the tag to the back of the phone.")
     loop.run()

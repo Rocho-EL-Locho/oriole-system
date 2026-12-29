@@ -22,14 +22,38 @@ class Content(unittest.TestCase):
                             ("intent://x", False), ("", False)):
             c = m.content({"Type": "URI", "URI": uri})
             self.assertEqual(bool(c and c[3]), action, uri)
-        self.assertEqual(m.content({"Type": "URI", "URI": "https://a.example/\n\u202eb"})[1], "https://a.example/b")
+        c = m.content({"Type": "URI", "URI": "https://a.example/\n\u202eb"})
+        self.assertEqual((c[1], c[3][1]), ("https://a.example/b",) * 2)
+
+    def test_where_a_link_goes(self):
+        for uri, name in (("https://a.example/" + "x" * 400, "a.example"), ("https://A.example:8080/", "a.example"), ("http://[::1]/", "::1"),
+                          ("https://b\u00fccher.example/", "xn--bcher-kva.example"), ("https://\u0430pple.example/", "xn--pple-43d.example"),
+                          ("https://bank.example@evil.example/", None), ("https://bank.example%40evil.example@x.example", None),
+                          ("https://evil.example\\@bank.example/", None), ("https:///path", None), ("https:x", None), ("http://[x/", None),
+                          ("http://a.example:port/", None), ("https://" + "a." * 80 + "example/", None)):
+            c = m.content({"Type": "URI", "URI": uri})
+            self.assertEqual(c[0], "Link on the tag: " + name if name else c[0], uri)
+            self.assertEqual(bool(c[3]), bool(name), uri)
 
     def test_others(self):
-        self.assertEqual(m.content({"Type": "Text", "Representation": "x"}), ("Text on the tag", "x", None, None))
-        self.assertEqual(m.content({"Type": "MIME", "SSID": "net", "Passphrase": "secret"})[1:], ("net", "Connect", ("wifi", "net", "secret")))
-        self.assertNotIn("secret", m.content({"Type": "MIME", "SSID": "net", "Passphrase": "secret"})[1])
+        self.assertEqual(m.content({"Type": "Text", "Representation": "x\n\u202ey\0"}), ("Text on the tag", "x\ny", None, None))
         self.assertIsNone(m.content({"Type": "MIME", "MIME": "a/b"}))
         self.assertIsNone(m.content({}))
+
+    def test_wifi(self):
+        def f(kind, data):
+            return kind.to_bytes(2, "big") + len(data).to_bytes(2, "big") + data
+
+        def tag(name=b"net", key=b"secret12", cut=0):
+            d = f(0x100e, f(0x1026, b"\1") + f(0x1045, name) + f(0x1003, b"\0\x20") + f(0x1027, key) + f(0x1020, b"\xff" * 6))
+            return m.content({"Type": "MIME", "MIME": "application/vnd.wfa.wsc", "MIMEPayload": list(d[:len(d) - cut])})
+        self.assertEqual(tag()[1:], ("net", "Connect", ("wifi", "net", "secret12")))
+        self.assertNotIn("secret12", tag()[0] + tag()[1])
+        self.assertEqual(tag(key=b"")[1:], ("net (open, without encryption)", "Connect", ("wifi", "net", "")))
+        for bad in (dict(name=b""), dict(name=b"n" * 33), dict(name=b"\xff"), dict(name=b"a\nb"), dict(key=b"short"), dict(key=b"\xc3\xbc" * 5),
+                    dict(cut=3), dict(cut=40)):
+            self.assertIsNone(tag(**bad), bad)
+        self.assertIsNone(m.content({"Type": "MIME", "MIME": "application/vnd.wfa.wsc"}))
 
 
 class Chip:
@@ -48,7 +72,7 @@ class Chip:
     def power(self, on, done):
         self.answer("on" if on else "off", done, Powered=on, Polling=False)
 
-    def call(self, method, args, done):
+    def call(self, method, args, done, path=None, interface=None):
         self.answer(method, done, Polling=method == "StartPollLoop")
 
     def state(self, done):
@@ -92,6 +116,15 @@ class Search(unittest.TestCase):
         self.s.tag_gone()
         self.c.run()
         self.assertEqual(self.c.did[2:], ["StartPollLoop"])
+
+    def test_off_with_a_card_in_the_case(self):
+        self.s.want(True)
+        self.c.run()
+        self.c.tags.add("t")
+        self.s.polling = False
+        self.s.want(False)
+        self.c.run()
+        self.assertEqual(self.c.did[2:], ["Deactivate", "off"])
 
     def test_chip_does_not_answer(self):
         self.c.errors = ["Failed"] * 100

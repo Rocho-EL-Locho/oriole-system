@@ -4,7 +4,8 @@
 
 - New: `oriole-nfc` for NFC tags, needs a kernel with the driver (after r339) and `neard`. The phone looks for tags while the screen
   is on and unlocked. A link or the access data of a Wi-Fi network shows as a notification and is used when you tap it.
-  `oriole-nfc write` writes links and texts. Tried in a virtual machine with neard 0.20 and a simulated NTAG215, **not on the phone
+  A link shows the name of its server in plain letters, and there is no button if it tries to hide it. `oriole-nfc write` writes links
+  and texts and reads them again to be sure. Needs our build of `neard`: 0.20 crashes if a tag is taken away while it is read. Tried in a virtual machine with neard 0.20 and a simulated NTAG215, **not on the phone
   yet**.
 
 ## 1.12.0 (2026-12-25)
