@@ -30,10 +30,20 @@ class Content(unittest.TestCase):
                           ("https://b\u00fccher.example/", "xn--bcher-kva.example"), ("https://\u0430pple.example/", "xn--pple-43d.example"),
                           ("https://bank.example@evil.example/", None), ("https://bank.example%40evil.example@x.example", None),
                           ("https://evil.example\\@bank.example/", None), ("https:///path", None), ("https:x", None), ("http://[x/", None),
-                          ("http://a.example:port/", None), ("https://" + "a." * 80 + "example/", None)):
+                          ("http://a.example:port/", None), ("https://stra\u00dfe.example/", "strasse.example"), ("https://a%2eexample/", None),
+                          ("https://a.example%2f.b.example/", None), ("https://a b.example/", None), ("https://..example/", None), ("https://" + "a." * 80 + "example/", None)):
             c = m.content({"Type": "URI", "URI": uri})
             self.assertEqual(c[0], "Link on the tag: " + name if name else c[0], uri)
             self.assertEqual(bool(c[3]), bool(name), uri)
+            if name:            # what is shown is what opens
+                self.assertEqual(c[1], c[3][1])
+                self.assertEqual(m.urlsplit(c[1]).hostname, name)
+                self.assertTrue(c[1].split("/")[2].isascii(), uri)
+
+    def test_address_stays(self):
+        for uri in ("https://a.example:8443/x/y?z=1&b=%20#c", "http://a.example", "https://a.example/\u00fc?\u00e4", "http://[2001:db8::1]:80/x"):
+            self.assertEqual(m.content({"Type": "URI", "URI": uri})[3], ("open", uri))
+        self.assertEqual(m.content({"Type": "URI", "URI": "https://b\u00fccher.example:81/x"})[3][1], "https://xn--bcher-kva.example:81/x")
 
     def test_others(self):
         self.assertEqual(m.content({"Type": "Text", "Representation": "x\n\u202ey\0"}), ("Text on the tag", "x\ny", None, None))

@@ -14,6 +14,7 @@ import argparse
 import glob
 import html
 import os
+import re
 import sys
 import time
 from urllib.parse import urlsplit
@@ -72,16 +73,26 @@ def wifi(payload):
     return name, key
 
 
-def host(uri):
-    """what the browser will really talk to, in plain letters; None if the link tries to hide it"""
+def web(uri):
+    """(server, address) of a http or https link; None if it tries to hide where it goes. The address is put together anew with the name
+    that is shown: browsers turn some letters (\u00df) into plain ones in another way than Python, and would go somewhere else"""
     try:
         u = urlsplit(uri)
-        name = (u.hostname or "").encode("idna").decode()
-        u.port
+        name, port = (u.hostname or "").encode("idna").decode(), u.port
     except ValueError:
         return None
-    # https://bank.example@evil.example goes to the second one, and browsers read \ as /
-    return name if name and "@" not in u.netloc and "\\" not in uri and len(name) <= 100 else None
+    # https://bank.example@evil.example goes to the second one, and browsers read \\ as /
+    if "@" in u.netloc or "\\" in uri or len(name) > 100:
+        return None
+    if ":" in name:
+        if not re.fullmatch(r"[0-9a-f:.]+", name):
+            return None
+        shown = "[%s]" % name
+    elif re.fullmatch(r"[a-z0-9_-]+(\.[a-z0-9_-]+)*\.?", name):
+        shown = name
+    else:
+        return None
+    return name, u._replace(netloc=shown + (":%d" % port if port is not None else "")).geturl()
 
 
 def content(record):
@@ -95,8 +106,8 @@ def content(record):
         except ValueError:
             scheme = ""
         if scheme in ("http", "https"):
-            name = host(uri)
-            return (_("Link on the tag") + ": " + name, uri, _("Open"), ("open", uri)) if name else (_("Link that hides its destination"), uri, None, None)
+            w = web(uri)
+            return (_("Link on the tag") + ": " + w[0], w[1], _("Open"), ("open", w[1])) if w else (_("Link that hides its destination"), uri, None, None)
         if scheme in OPEN:
             return _("Link on the tag"), uri, _("Open"), ("open", uri)
         return _("NFC tag"), uri, None, None
