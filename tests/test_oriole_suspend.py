@@ -25,7 +25,7 @@ class Settings(unittest.TestCase):
 		self.assertEqual((v['SUSPEND_AFTER_WAKEUP'], v['SUSPEND_AFTER_SCREEN_OFF']), (2, 5))
 		self.assertEqual((v['SUSPEND_LATEST_AFTER_WAKEUP'], v['SUSPEND_LATEST_AFTER_SCREEN_OFF']), (20, 60))
 		self.assertEqual((v['ACTIVITY_THRESHOLD'], v['SUSPEND_ON_CABLE'], v['WIFI_IN_SLEEP']), (10, 'no', 'on'))
-		self.assertEqual(v['HOTSPOT_OFF_AFTER'], 600)
+		self.assertEqual((v['HOTSPOT_OFF_AFTER'], v['AWAKE_WITH_SOUND']), (600, 'yes'))
 
 	def test_file_with_comments_and_quotes(self):
 		with open(s.CONF, 'w') as f:
@@ -44,7 +44,7 @@ class Settings(unittest.TestCase):
 		self.assertEqual(v['SUSPEND_AFTER_WAKEUP'], 2)
 		self.assertEqual(v['SUSPEND_LATEST_AFTER_SCREEN_OFF'], 60)
 		self.assertEqual(v['SUSPEND_ON_CABLE'], 'no')
-		self.assertEqual(v['HOTSPOT_OFF_AFTER'], 600)
+		self.assertEqual((v['HOTSPOT_OFF_AFTER'], v['AWAKE_WITH_SOUND']), (600, 'yes'))
 
 
 class Balance(unittest.TestCase):
@@ -92,7 +92,7 @@ class Hotspot(unittest.TestCase):
 		self.program('systemd-inhibit', f'echo on >> {self.folder}/lock\ncat\necho off >> {self.folder}/lock')
 		self.stations(0)
 		self.h = s.Hotspot()
-		self.addCleanup(self.h.release)
+		self.addCleanup(self.h.lock.release)
 
 	def program(self, name, text):
 		with open(f'{self.folder}/bin/{name}', 'w') as f:
@@ -128,7 +128,7 @@ class Hotspot(unittest.TestCase):
 
 	def test_no_hotspot_no_lock(self):
 		self.run_until(0, 10)
-		self.assertIsNone(self.h.lock)
+		self.assertIsNone(self.h.lock.process)
 
 	def test_leftover_file_does_not_count(self):
 		self.share(2 ** 22 + 1)		# above the highest possible pid
@@ -138,20 +138,20 @@ class Hotspot(unittest.TestCase):
 	def test_lock_as_long_as_the_hotspot(self):
 		self.share(os.getpid())
 		self.run_until(0, 10)
-		self.assertIsNone(self.h.lock.poll())
+		self.assertIsNone(self.h.lock.process.poll())
 		os.remove(self.folder + '/nm-dnsmasq-wlan1.pid')
 		self.run_until(10, 12)
-		self.assertIsNone(self.h.lock)
+		self.assertIsNone(self.h.lock.process)
 		self.assertEqual(self.read('lock'), ['on', 'off'])
 
 	def test_refused_lock_is_requested_again(self):
 		self.program('systemd-inhibit', 'exit 1')
 		self.share(os.getpid())
 		self.run_until(0, 2)
-		first = self.h.lock
+		first = self.h.lock.process
 		first.wait()
 		self.run_until(2, 4)
-		self.assertIsNot(self.h.lock, first)
+		self.assertIsNot(self.h.lock.process, first)
 
 	def test_off_after_ten_minutes_without_devices(self):
 		self.share(os.getpid())
@@ -202,6 +202,92 @@ class Hotspot(unittest.TestCase):
 		self.program('iw', 'exit 1')
 		self.run_until(2000, 4000)
 		self.assertEqual(self.downs(), [])
+
+
+
+class Sound(unittest.TestCase):
+	"""awake while something plays or records, as with Android's wake lock of the audio mixer"""
+	def setUp(self):
+		folder = tempfile.TemporaryDirectory()
+		self.addCleanup(folder.cleanup)
+		self.folder = folder.name
+		saved = {k: getattr(s, k) for k in ('PCM', 'bus', 'LOCK')}
+		self.addCleanup(lambda: [setattr(s, k, v) for k, v in saved.items()])
+		s.PCM = self.folder + '/card*/pcm*/sub*/status'
+		self.objects = {}
+		s.bus = lambda *a: [self.objects]
+		s.LOCK = ['sh', '-c', 'echo "$0" >> ' + self.folder + '/locks; cat']
+		self.sound = s.Sound()
+		self.addCleanup(self.sound.lock.release)
+
+	def pcm(self, name, state):
+		path = f'{self.folder}/card0/{name}/sub0'
+		os.makedirs(path, exist_ok=True)
+		with open(path + '/status', 'w') as f:
+			f.write(state if state == 'closed' else f'state: {state}\nowner_pid   : 1234\n')
+
+	def bluetooth(self, state):
+		self.objects = {'/org/bluez/hci0/dev_1/sep1/fd0': {'org.bluez.MediaTransport1': {'State': {'type': 's', 'data': state}}},
+				'/org/bluez/hci0': {'org.bluez.Adapter1': {'Powered': {'type': 'b', 'data': True}}}}
+
+	def locked(self):
+		lock = self.sound.lock.process
+		return lock is not None and lock.poll() is None
+
+	def test_silence(self):
+		self.pcm('pcm0p', 'closed')
+		self.pcm('pcm1c', 'OPEN')
+		self.pcm('pcm2p', 'SETUP')
+		self.bluetooth('idle')
+		self.assertIsNone(s.sound_active())
+		self.sound.tick(True, True)
+		self.assertFalse(self.locked())
+
+	def test_play_record_bluetooth(self):
+		self.pcm('pcm0p', 'RUNNING')
+		self.assertEqual(s.sound_active(), 'card0 pcm0p')
+		self.pcm('pcm0p', 'DRAINING')
+		self.assertEqual(s.sound_active(), 'card0 pcm0p')
+		self.pcm('pcm0p', 'closed')
+		self.pcm('pcm3c', 'RUNNING')
+		self.assertEqual(s.sound_active(), 'card0 pcm3c')
+		self.pcm('pcm3c', 'closed')
+		self.bluetooth('active')
+		self.assertEqual(s.sound_active(), 'Bluetooth')
+
+	def test_lock_only_while_dark_and_sound(self):
+		self.pcm('pcm0p', 'RUNNING')
+		with contextlib.redirect_stdout(io.StringIO()) as out:
+			self.sound.tick(False, True)		# display on: sleeping by hand stays possible
+			self.assertFalse(self.locked())
+			self.sound.tick(True, True)
+			self.assertTrue(self.locked())
+			first = self.sound.lock.process
+			self.sound.tick(True, True)
+			self.assertIs(self.sound.lock.process, first)
+			self.pcm('pcm0p', 'closed')
+			self.sound.tick(True, True)
+			self.assertFalse(self.locked())
+		self.assertEqual(out.getvalue(), 'sound (card0 pcm0p): staying awake\nsound is over\n')
+
+	def test_switched_off(self):
+		self.pcm('pcm0p', 'RUNNING')
+		self.sound.tick(True, False)
+		self.assertFalse(self.locked())
+
+	def test_without_bluez(self):
+		s.bus = lambda *a: None
+		self.assertIsNone(s.sound_active())
+
+	def test_lock_that_was_refused(self):
+		self.pcm('pcm0p', 'RUNNING')
+		with contextlib.redirect_stdout(io.StringIO()):
+			s.LOCK = ['false']
+			self.sound.tick(True, True)
+			self.sound.lock.process.wait()
+			s.LOCK = ['cat']
+			self.sound.tick(True, True)
+			self.assertTrue(self.locked())
 
 
 if __name__ == '__main__':

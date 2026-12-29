@@ -169,6 +169,7 @@ lines, comments with `#`.
 | `SUSPEND_LATEST_AFTER_WAKEUP` | `20` | seconds after which to sleep regardless of activity (after a wake-up) |
 | `SUSPEND_LATEST_AFTER_SCREEN_OFF` | `60` | the same after the display was switched off |
 | `HOTSPOT_OFF_AFTER` | `600` | seconds (0 = never) without a connected device after which the WiFi hotspot is switched off; the phone does not sleep while it runs |
+| `AWAKE_WITH_SOUND` | `yes` | stay awake with a dark display while something plays or records (ALSA device running, or a Bluetooth audio stream) |
 | `SUSPEND_ON_CABLE` | `no` | `yes`: also sleep while a cable is connected (tests only) |
 | `C2_IN_SLEEP` | `on` | CPU idle state C2 during sleep (`on`, needed for CPD/SICD) or WFI only (`off`) |
 | `DEEP_IN_SLEEP` | `2` | 0 = C2 only, 1 = plus clusters 1/2 off (CPD), 2 = plus system idle clock down (SICD) |
