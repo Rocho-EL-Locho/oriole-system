@@ -5,6 +5,8 @@
 - `oriole-suspend` stays awake with a dark display while something plays or records, like Android: music, podcasts and internet calls
   were cut off by sleep after a minute at the latest, because the programs only tell PowerDevil about it, if at all. Also over
   Bluetooth. Switch: `AWAKE_WITH_SOUND`. **Not tried on the phone yet.**
+- Firefox prefers the hardware encoder for the video of internet calls, with the values it has on Android. **Not tried on the phone
+  yet.**
 
 ## 1.12.0 (2026-12-25)
 

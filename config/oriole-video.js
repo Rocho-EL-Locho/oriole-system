@@ -4,3 +4,7 @@
 // These are defaults, about:config overrides them.
 pref("media.av1.enabled", false);
 pref("media.mediasource.vp9.enabled", false);
+
+// Encode the video of internet calls in hardware, with the values that Firefox has on Android.
+pref("media.webrtc.encoder_creation_strategy", 1);
+pref("media.webrtc.hw.h264.enabled", true);

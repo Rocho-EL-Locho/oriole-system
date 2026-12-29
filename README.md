@@ -57,7 +57,7 @@ like Android's `markBootSuccessful`. Without it the bootloader ends up in fastbo
 prints the reset and power-off reasons to the journal (`journalctl -u oriole-boot-log`). The bootloader overwrites the log
 at every boot, so after an unexplained restart it is the only trace of the cause.
 
-**oriole-video.js** sets two Firefox defaults (ESR and release): pages that stream video are not offered AV1 and VP9, so
+**oriole-video.js** sets some Firefox defaults (ESR and release): internet calls encode in hardware as on Android, and pages that stream video are not offered AV1 and VP9, so
 they send H.264, which the video codec decodes in hardware (kernel r331 and later). See the comment in the file.
 
 **oriole-test-boot** is a self-rescue for RAM tests of new kernels: with the marker
