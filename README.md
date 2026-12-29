@@ -57,7 +57,7 @@ like Android's `markBootSuccessful`. Without it the bootloader ends up in fastbo
 prints the reset and power-off reasons to the journal (`journalctl -u oriole-boot-log`). The bootloader overwrites the log
 at every boot, so after an unexplained restart it is the only trace of the cause.
 
-**oriole-video.js** sets two Firefox defaults (ESR and release): pages that stream video are not offered AV1 and VP9, so
+**oriole-video.js** sets some Firefox defaults (ESR and release): internet calls encode in hardware as on Android, and pages that stream video are not offered AV1 and VP9, so
 they send H.264, which the video codec decodes in hardware (kernel r331 and later). See the comment in the file.
 
 **oriole-test-boot** is a self-rescue for RAM tests of new kernels: with the marker
@@ -180,6 +180,7 @@ lines, comments with `#`.
 | `SUSPEND_LATEST_AFTER_WAKEUP` | `20` | seconds after which to sleep regardless of activity (after a wake-up) |
 | `SUSPEND_LATEST_AFTER_SCREEN_OFF` | `60` | the same after the display was switched off |
 | `HOTSPOT_OFF_AFTER` | `600` | seconds (0 = never) without a connected device after which the WiFi hotspot is switched off; the phone does not sleep while it runs |
+| `AWAKE_WITH_SOUND` | `yes` | stay awake with a dark display while something plays or records (ALSA device running, or a Bluetooth audio stream) |
 | `SUSPEND_ON_CABLE` | `no` | `yes`: also sleep while a cable is connected (tests only) |
 | `C2_IN_SLEEP` | `on` | CPU idle state C2 during sleep (`on`, needed for CPD/SICD) or WFI only (`off`) |
 | `DEEP_IN_SLEEP` | `2` | 0 = C2 only, 1 = plus clusters 1/2 off (CPD), 2 = plus system idle clock down (SICD) |
