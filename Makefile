@@ -30,6 +30,7 @@ install:
 	$(I755) src/tuned-quiet                      $(DESTDIR)$(PROGDIR)/tuned-quiet
 	$(I644) config/tuned-ppd.conf                $(DESTDIR)$(PROGDIR)/tuned-ppd.conf
 	$(I755) src/oriole-nfc                       $(DESTDIR)$(PREFIX)/bin/oriole-nfc
+	$(I755) src/oriole-access                    $(DESTDIR)$(PREFIX)/bin/oriole-access
 	$(I755) src/oriole-sleep-hook                $(DESTDIR)$(LIBDIR)/systemd/system-sleep/oriole-sleep
 	$(I755) src/oriole-charging-mode-generator   $(DESTDIR)$(LIBDIR)/systemd/system-generators/oriole-charging-mode-generator
 	# units
@@ -50,6 +51,9 @@ install:
 	mkdir -p $(DESTDIR)$(LIBDIR)/systemd/user/graphical-session.target.wants
 	ln -sf ../oriole-nfc.service $(DESTDIR)$(LIBDIR)/systemd/user/graphical-session.target.wants/oriole-nfc.service
 	# configuration
+	$(I644) config/50-oriole-usb.toml            $(DESTDIR)$(LIBDIR)/usb-signaller/usb-signaller.toml.d/50-oriole.toml
+	$(I644) config/40_oriole_ssh.nft             $(DESTDIR)$(SYSCONFDIR)/nftables.d/40_oriole_ssh.nft
+	$(I644) config/40-oriole-keys-only.conf      $(DESTDIR)$(SYSCONFDIR)/ssh/sshd_config.d/40-oriole-keys-only.conf
 	$(I644) config/90-oriole-nfc.rules           $(DESTDIR)$(LIBDIR)/udev/rules.d/90-oriole-nfc.rules
 	$(I644) config/oriole-nfc-dbus.conf          $(DESTDIR)$(PREFIX)/share/dbus-1/system.d/oriole-nfc.conf
 	$(I644) config/neard-oriole.conf             $(DESTDIR)$(UNITDIR)/neard.service.d/50-oriole.conf
@@ -85,12 +89,13 @@ install:
 
 check:
 	for f in src/oriole-sleep-hook src/oriole-haptics-calibration src/oriole-charging-mode-generator \
-		src/oriole-time src/oriole-test-boot src/oriole-mark-boot-successful src/oriole-charge-limit; do sh -n $$f || exit 1; done
+		src/oriole-time src/oriole-test-boot src/oriole-mark-boot-successful src/oriole-charge-limit src/oriole-access; do sh -n $$f || exit 1; done
 	for f in src/oriole-suspend src/oriole-upgrade src/oriole-kernel-update src/wifi-sleep-mode src/oriole-wifi-recovery src/oriole-charging-mode src/tuned-quiet src/oriole-boot-log \
 		tests/*.py; do python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read(), sys.argv[1])' $$f || exit 1; done
 	sh tests/test-mark-boot-successful.sh
 	sh tests/test-test-boot.sh
 	sh tests/test-charge-limit.sh
+	sh tests/test-access.sh
 	sh tests/test-unit-order.sh
 	python3 tests/test_oriole_suspend.py
 	python3 tests/test_wifi_recovery.py

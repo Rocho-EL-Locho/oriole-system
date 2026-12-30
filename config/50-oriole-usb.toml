@@ -1,0 +1,4 @@
+# The USB port only charges until something else is chosen (postmarketOS starts in developer mode, which gives every
+# computer on the cable a network connection to the phone). Permanent developer mode: oriole-access developer on
+[main]
+default_mode="charging_only"

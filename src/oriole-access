@@ -1,0 +1,73 @@
+#!/bin/sh
+# Pixel 6: ways into the running phone for development, off unless switched on - like "USB debugging" on Android.
+set -u
+USB=${ORIOLE_ACCESS_USB:-/etc/usb-signaller/usb-signaller.toml.d/90-oriole-access.toml}
+WIFI=${ORIOLE_ACCESS_WIFI:-/etc/oriole-access/ssh-wifi.nft}
+RULES=${ORIOLE_ACCESS_RULES:-/etc/nftables.d/40_oriole_ssh.nft}
+
+usage() {
+	cat <<-EOF
+	usage: oriole-access [status]
+	       oriole-access developer on|off   network over the USB cable for every computer, also after a restart
+	       oriole-access ssh-wifi on|off    let SSH in on Wi-Fi and every other network too
+
+	Without them the USB port only charges until you choose something else in the notification "USB mode" (this ends
+	when the cable is unplugged), and SSH is only reachable over the USB network. SSH wants a key in ~/.ssh/authorized_keys.
+	EOF
+}
+die() { echo "oriole-access: $*" >&2; exit 1; }
+root() { [ "${ORIOLE_ACCESS_ROOT:-$(id -u)}" = 0 ] || die "only as root (sudo oriole-access $*)"; }
+usb() { busctl --system --timeout=20 call com.meego.usb_moded /com/meego/usb_moded com.meego.usb_moded "$@"; }
+
+write() {	# file, content: complete or not at all
+	mkdir -p "${1%/*}" && printf '%s\n' "$2" > "$1.new" && chmod 644 "$1.new" && mv "$1.new" "$1" || die "cannot write $1"
+}
+
+developer() {
+	case $1 in
+	on)
+		write "$USB" "# written by oriole-access developer on
+[main]
+default_mode=\"developer_mode\""
+		mode=developer_mode ;;
+	off)
+		rm -f "$USB" || die "cannot remove $USB"
+		mode=charging_only ;;
+	esac
+	if usb set_mode s $mode >/dev/null 2>&1; then
+		echo "developer mode on the USB cable: $1"
+	else
+		echo "developer mode on the USB cable: $1 after the next restart (usb-signaller did not answer)"
+	fi
+}
+
+ssh_wifi() {
+	case $1 in
+	on) write "$WIFI" "# written by oriole-access ssh-wifi on
+tcp dport 22 accept" ;;
+	off) rm -f "$WIFI" || die "cannot remove $WIFI" ;;
+	esac
+	# only our own table: a reload of all rules would take those of the modem and of the hotspot with it
+	printf 'table inet oriole_access\ndelete table inet oriole_access\ninclude "%s"\n' "$RULES" | nft -f - ||
+		die "the firewall did not take the rule"
+	echo "SSH on Wi-Fi: $1"
+}
+
+status() {
+	if [ -e "$USB" ]; then echo "developer mode on the USB cable: on"; else echo "developer mode on the USB cable: off"; fi
+	now=$(usb mode_request 2>/dev/null) && echo "USB port now: $(echo "$now" | cut -d'"' -f2)"
+	if [ -e "$WIFI" ]; then echo "SSH on Wi-Fi: on"; else echo "SSH on Wi-Fi: off"; fi
+	sshd=$(command -v sshd.pam)	# with the whole path, it refuses otherwise
+	if [ -n "$sshd" ] && [ "$(id -u)" = 0 ]; then
+		echo "SSH with a password: $("$sshd" -T 2>/dev/null | awk 'tolower($1) == "passwordauthentication" { print $2 }')"
+	fi
+	return 0
+}
+
+case "${1:-status}:${2:-}:$#" in
+status::[01]) status ;;
+developer:on:2|developer:off:2) root "$@"; developer "$2" ;;
+ssh-wifi:on:2|ssh-wifi:off:2) root "$@"; ssh_wifi "$2" ;;
+-h::1|--help::1|help::1) usage ;;
+*) usage >&2; exit 2 ;;
+esac

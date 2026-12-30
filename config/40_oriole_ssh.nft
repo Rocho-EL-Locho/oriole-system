@@ -1,0 +1,10 @@
+#!/usr/sbin/nft -f
+# SSH only from the phone itself and over the USB cable. The files in /etc/oriole-access come from oriole-access(1).
+# A table of its own, so that oriole-access can change it without touching the rules of others.
+table inet oriole_access {
+	chain input {
+		type filter hook input priority -5; policy accept;
+		include "/etc/oriole-access/*.nft"
+		iifname != "lo" iifname != "usb*" tcp dport 22 ct state new drop comment "SSH only over USB"
+	}
+}

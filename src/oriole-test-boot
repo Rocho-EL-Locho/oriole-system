@@ -11,6 +11,7 @@ M=${ORIOLE_TEST_BOOT_MARKER:-/var/lib/oriole-test-boot}
 UDC=${ORIOLE_TEST_BOOT_UDC:-/sys/class/udc}
 UPTIME=${ORIOLE_TEST_BOOT_UPTIME:-/proc/uptime}
 TIMEOUT=${ORIOLE_TEST_BOOT_TIMEOUT:-150}
+BUSCTL=${ORIOLE_TEST_BOOT_BUSCTL:-busctl}
 [ -e "$M" ] || exit 0
 PROBE=$(cat "$M" 2>/dev/null)
 rm -f "$M"; sync
@@ -20,6 +21,17 @@ rm -f "$M"; sync
 hard() { sync; echo b > /proc/sysrq-trigger; sleep 5; systemctl reboot --force --force; }
 # Marker with content "probe": test the rescue itself (reboot after 20 s)
 [ "$PROBE" = probe ] && { sleep 20; echo "oriole-test-boot: probe - rebooting" >&2; hard; }
+# Whoever tests a kernel wants to get in over USB: developer mode for this boot, also if the port only charges
+# otherwise (oriole-access). In the background, usb-signaller may take a while; the rescue does not depend on it.
+developer_mode() {
+	i=0
+	while [ $i -lt 20 ]; do
+		$BUSCTL --system --timeout=20 call com.meego.usb_moded /com/meego/usb_moded com.meego.usb_moded \
+			set_mode s developer_mode >/dev/null 2>&1 && { echo "oriole-test-boot: developer mode on"; return; }
+		sleep 2; i=$((i + 1))
+	done
+}
+developer_mode &
 # Timeout by boot time (CLOCK_BOOTTIME, first field of /proc/uptime) instead of
 # "sleep 150": sleep counts CLOCK_MONOTONIC, which stands still during sleep. A test
 # that slept in deep shortly after boot and then deliberately disconnected USB
@@ -31,7 +43,7 @@ boottime() { t=; { read -r t _ < "$UPTIME"; } 2>/dev/null; echo "${t%%.*}"; }
 END=$(($(boottime) + TIMEOUT)); N=0
 while :; do
 	for u in "$UDC"/*/state; do
-		[ "$(cat "$u" 2>/dev/null)" = configured ] && { echo "oriole-test-boot: USB set up"; exit 0; }
+		[ "$(cat "$u" 2>/dev/null)" = configured ] && { echo "oriole-test-boot: USB set up"; wait; exit 0; }
 	done
 	[ "$(boottime)" -ge "$END" ] 2>/dev/null && break
 	[ "$N" -ge "$TIMEOUT" ] && break

@@ -83,6 +83,20 @@ iPhone every second).
 More background on the sleep work (German):
 [docs/suspend/2026-11-11-s2-3-naechste-schritte.md](https://github.com/Rocho-EL-Locho/pixel6-nura-postmarketos-unofficial/blob/main/docs/suspend/2026-11-11-s2-3-naechste-schritte.md).
 
+**oriole-access** closes the ways into the running phone that postmarketOS leaves open for development, and opens them again on request.
+The storage is encrypted and the Titan M2 slows down wrong PINs, but only until the phone is unlocked for the first time.
+By default, like on Android:
+
+- the USB port only charges. For a computer you trust, choose the mode in the notification "USB mode" on the unlocked phone; it ends
+  when the cable is unplugged. `sudo oriole-access developer on` keeps the network over USB on for good, also after a restart.
+- SSH is only reachable over the USB network, not over Wi-Fi: `sudo oriole-access ssh-wifi on` changes that.
+- SSH takes keys only (`~/.ssh/authorized_keys`), never the password, which is the PIN of the lock screen.
+
+`oriole-access` without anything shows the state. **Before you install this version over SSH on a phone without a working screen,
+run `oriole-access developer on` before the restart.** Needs our build of `usb-signaller` (from
+[pmaports-oriole](https://github.com/Rocho-EL-Locho/pmaports-oriole)): with the original one the phone does not show up on the
+computer while it only charges, and then draws the current of a wall charger from a plain USB port. Not tried on the phone yet.
+
 **oriole-nfc** (`oriole-nfc.service` of the user, needs a kernel with the driver for the ST21NFCD and `neard`) looks for NFC tags
 while the screen is on and unlocked, as Android does; otherwise the chip is off. A link on a tag shows as a notification and opens
 when you tap it, never by itself; the access data of a Wi-Fi network likewise. `oriole-nfc write https://example.org` or
@@ -136,6 +150,10 @@ Each kernel build has its own module folder; the kernel package keeps the folder
 | `src/tuned-quiet` | `/usr/lib/oriole-system/tuned-quiet` |
 | `config/tuned-ppd.conf` | `/usr/lib/oriole-system/tuned-ppd.conf` |
 | `src/oriole-nfc` | `/usr/bin/oriole-nfc` |
+| `src/oriole-access` | `/usr/bin/oriole-access` |
+| `config/50-oriole-usb.toml` | `/usr/lib/usb-signaller/usb-signaller.toml.d/50-oriole.toml` |
+| `config/40_oriole_ssh.nft` | `/etc/nftables.d/40_oriole_ssh.nft` |
+| `config/40-oriole-keys-only.conf` | `/etc/ssh/sshd_config.d/40-oriole-keys-only.conf` |
 | `systemd/oriole-nfc.service` | `/usr/lib/systemd/user/oriole-nfc.service` |
 | `config/90-oriole-nfc.rules` | `/usr/lib/udev/rules.d/90-oriole-nfc.rules` |
 | `config/oriole-nfc-dbus.conf` | `/usr/share/dbus-1/system.d/oriole-nfc.conf` |
@@ -195,6 +213,8 @@ lines, comments with `#`.
   Fixed delays as before the activity check: `SUSPEND_AFTER_WAKEUP=20`, `SUSPEND_AFTER_SCREEN_OFF=60`,
   `ACTIVITY_THRESHOLD=0` in `/etc/oriole-suspend.conf`.
 - WiFi during sleep: `WIFI_IN_SLEEP=off`. Deeper CPU idle: `DEEP_IN_SLEEP=0` and/or `C2_IN_SLEEP=off`.
+- Ways in for development: `oriole-access developer on`, `oriole-access ssh-wifi on`; SSH with a password: see the comment in
+  `/etc/ssh/sshd_config.d/40-oriole-keys-only.conf`.
 - NFC: `oriole-nfc off`; without the driver: `/etc/modprobe.d/nfc-off.conf` with `install st-nci_i2c /bin/false`.
 - WiFi recovery: `systemctl disable --now oriole-wifi-recovery`.
 - Charging display: `touch /etc/oriole-charging-mode-off` = normal start even on the cable. Probe without
