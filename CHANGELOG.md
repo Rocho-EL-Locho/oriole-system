@@ -1,17 +1,19 @@
 # Changelog
 
-## Unreleased
+## 1.13.0 (2026-12-31)
 
-- New: `oriole-nfc` for NFC tags, needs a kernel with the driver (after r339) and `neard`. The phone looks for tags while the screen
+- New: `oriole-nfc` for NFC tags, needs a kernel with the driver (from r340) and `neard`. The phone looks for tags while the screen
   is on and unlocked. A link or the access data of a Wi-Fi network shows as a notification and is used when you tap it.
   A link shows the name of its server in plain letters, and there is no button if it tries to hide it. `oriole-nfc write` writes links
-  and texts and reads them again to be sure. Needs our build of `neard`: 0.20 crashes if a tag is taken away while it is read. Tried in a virtual machine with neard 0.20 and a simulated NTAG215, **not on the phone
-  yet**.
+  and texts and reads them again to be sure. Needs our build of `neard`: 0.20 crashes if a tag is taken away while it is read. Tried
+  in a virtual machine with neard 0.20 and a simulated NTAG215, on the phone with a bank card: found every time, also after sleep and
+  next to camera and flashlight. **Reading and writing a tag is not tried on the phone yet.**
 - `oriole-suspend` stays awake with a dark display while something plays or records, like Android: music, podcasts and internet calls
   were cut off by sleep after a minute at the latest, because the programs only tell PowerDevil about it, if at all. Also over
-  Bluetooth. Switch: `AWAKE_WITH_SOUND`. **Not tried on the phone yet.**
+  Bluetooth. Switch: `AWAKE_WITH_SOUND`. The service runs on the phone, **whether the music goes on there is not tried yet.**
 - Firefox prefers the hardware encoder for the video of internet calls, with the values it has on Android. **Not tried on the phone
   yet.**
+- New dependency: `neard`.
 
 ## 1.12.0 (2026-12-25)
 

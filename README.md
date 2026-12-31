@@ -87,7 +87,8 @@ More background on the sleep work (German):
 while the screen is on and unlocked, as Android does; otherwise the chip is off. A link on a tag shows as a notification and opens
 when you tap it, never by itself; the access data of a Wi-Fi network likewise. `oriole-nfc write https://example.org` or
 `--text "..."` writes a tag. `oriole-nfc off` and `on` switch it. The user has to be in the group `plugdev`. Paying does not work: the
-keys for that belong to Google and the banks. **Not tried on the phone yet.**
+keys for that belong to Google and the banks. On the phone a bank card is found every time. **Reading and writing a tag is not tried
+there yet.**
 
 ## Safe upgrades
 
