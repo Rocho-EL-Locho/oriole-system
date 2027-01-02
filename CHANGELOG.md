@@ -1,13 +1,15 @@
 # Changelog
 
-## Unreleased
+## 1.14.0 (2027-01-02)
 
 - **Changed defaults:** the USB port of the running phone only charges until you choose something else, SSH is no longer reachable over
   Wi-Fi, and it takes keys only. postmarketOS gives every computer on the cable a network connection to the phone, also while it is locked,
   and the password for SSH was the PIN of the lock screen. New `oriole-access` switches the network over USB and SSH on Wi-Fi on for good:
   **do that before the restart if you need them** (`sudo oriole-access developer on`). `oriole-test-boot` switches developer mode on for
   its boot. Goes with `usb-signaller` 0.4.3-r100 from pmaports-oriole. Tried in a virtual machine with a simulated USB port, the real
-  firewall and the real SSH server (`tests/usb-vm`), **not on the phone yet**.
+  firewall and the real SSH server (`tests/usb-vm`), and on the phone: only charging at a computer, at most 500 mA, no network and no
+  SSH; "Developer" in the notification "USB mode" brings the network until the cable is unplugged; no SSH over Wi-Fi.
+  **Not tried on the phone: whether a running hotspot survives the switch of the USB mode, and a restart with developer mode off.**
 
 ## 1.13.0 (2026-12-31)
 
